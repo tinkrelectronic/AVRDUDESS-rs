@@ -1,3 +1,15 @@
+// Based on AVRDUDESS - A GUI for AVRDUDE
+// Original Copyright (C) 2013-2025, Zak Kemble
+// https://github.com/ZakKemble/AVRDUDESS
+// https://blog.zakkemble.net/avrdudess-a-gui-for-avrdude/
+//
+// Rust / egui port Copyright (C) 2026, tinkrelectonic
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+
 // Main application window UI
 // Port of Form1.cs layout: toolbar with programmer/MCU/port selectors,
 // file operation buttons, and a log output area.
@@ -117,6 +129,9 @@ pub struct App {
     pub flash_row_rect: Option<egui::Rect>,
     /// Screen rect of the EEPROM file row, used as a drag-and-drop target.
     pub eeprom_row_rect: Option<egui::Rect>,
+    /// Context of the last launched file operation (memory, op index), kept so
+    /// handle_task_finished can refresh file sizes after a successful Read.
+    pub pending_file_op: Option<(String, usize)>,
     /// Receiver for the background update-check result (None = not started).
     pub update_rx: Option<std::sync::mpsc::Receiver<UpdateResult>>,
     /// Whether the startup update check has already been kicked off.
@@ -188,6 +203,7 @@ impl Default for App {
             additional_args: String::new(),
             flash_row_rect: None,
             eeprom_row_rect: None,
+            pending_file_op: None,
             update_rx: None,
             update_check_started: false,
             update_window_open: false,
@@ -780,15 +796,16 @@ impl eframe::App for App {
                         ui.add_space(8.0);
                         ui.label(format!("Version {}.{}", app_version().0, app_version().1));
                         ui.label("Copyright © 2025 Zak Kemble");
-                        ui.label( "Copyright © 2026 TinkRElectronic (Linux / Rust port)");
-                        ui.label( "Copyright © 2026 TinkRElectronic (Linux / Rust port)");
+                        ui.label( "TinkRElectronic (Linux / Rust port)");
+                        ui.label( "Unofficial Port");
+                        ui.label( "GPL-3.0");
                         ui.add_space(12.0);
 
                         // Links (lnkHome / linkLabel1 in the original).
                      
-                        if ui.add(egui::Button::new("https://github.com/tinkrelectronic/AVRDUDESSL")
+                        if ui.add(egui::Button::new("https://github.com/tinkrelectronic/AVRDUDESS")
                             .frame(false).small()).clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::same_tab("https://github.com/tinkrelectronic/AVRDUDESSL"));
+                            ui.ctx().open_url(egui::OpenUrl::same_tab("https://github.com/tinkrelectronic/AVRDUDESS"));
                         }
                         ui.add_space(8.0);
 

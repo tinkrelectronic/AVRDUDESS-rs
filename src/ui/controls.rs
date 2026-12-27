@@ -1,3 +1,15 @@
+// Based on AVRDUDESS - A GUI for AVRDUDE
+// Original Copyright (C) 2013-2025, Zak Kemble
+// https://github.com/ZakKemble/AVRDUDESS
+// https://blog.zakkemble.net/avrdudess-a-gui-for-avrdude/
+//
+// Rust / egui port Copyright (C) 2026, tinkrelectonic
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+
 use super::*;
 
 
@@ -361,22 +373,6 @@ impl App {
                                 self.about_window_open = true;
                             }
                         });
-
-                        // Read-only command preview showing the live assembled
-                        // avrdude flags (original: read-only txtCmdLine box),
-                        // in a framed single-line box below the action buttons.
-                        self.update_cmd_line();
-                        egui::Frame::group(ui.style()).show(ui, |ui| {
-                            let mut cmd_view: &str = &self.cmd_line;
-                            tip(
-                                ui.add(egui::TextEdit::singleline(&mut cmd_view)
-                                    .id(egui::Id::new("cmdline_preview"))
-                                    .font(egui::FontId::monospace(12.0))
-                                    .desired_width(f32::INFINITY)),
-                                tips_on,
-                                &self.cmd_line,
-                            );
-                        });
                     });
                 let _left_resp = left_resp;
 
@@ -528,7 +524,7 @@ impl App {
 
                             // L row: input + Read/Write buttons side-by-side.
                             ui.horizontal(|ui| {
-                                ui.label("L");
+                                ui.add_sized([20.0, 18.0], egui::Label::new("L"));
                                 let mut hex_text = self.fuse_hex[0].clone();
                                 if tip(
                                     ui.add(egui::TextEdit::singleline(&mut hex_text)
@@ -551,7 +547,7 @@ impl App {
 
                             // H row: input + Set fuses checkbox.
                             ui.horizontal(|ui| {
-                                ui.label("H");
+                                ui.add_sized([20.0, 18.0], egui::Label::new("H"));
                                 let mut hex_text = self.fuse_hex[1].clone();
                                 if tip(
                                     ui.add(egui::TextEdit::singleline(&mut hex_text)
@@ -567,7 +563,7 @@ impl App {
 
                             // E row: input + fuse calculator link to the right.
                             ui.horizontal(|ui| {
-                                ui.label("E");
+                                ui.add_sized([20.0, 18.0], egui::Label::new("E"));
                                 let mut hex_text = self.fuse_hex[2].clone();
                                 if tip(
                                     ui.add(egui::TextEdit::singleline(&mut hex_text)
@@ -590,7 +586,7 @@ impl App {
 
                             // LB row: input + Read/Write buttons side-by-side.
                             ui.horizontal(|ui| {
-                                ui.label("LB");
+                                ui.add_sized([20.0, 18.0], egui::Label::new("LB"));
                                 let mut hex_text = self.fuse_hex[3].clone();
                                 if tip(
                                     ui.add(egui::TextEdit::singleline(&mut hex_text)
@@ -640,6 +636,32 @@ impl App {
                         });
                     });
                 let _right_resp = right_resp;
+            });
+
+            // Read-only command preview showing the live assembled avrdude flags
+            // (original: read-only txtCmdLine box). Full-width like the console
+            // log, one line tall, horizontally scrollable when it overflows so
+            // the whole line stays selectable/copyable.
+            self.update_cmd_line();
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                let mut cmd_view: &str = &self.cmd_line;
+                tip(
+                    egui::ScrollArea::horizontal()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.add(egui::TextEdit::singleline(&mut cmd_view)
+                                .id(egui::Id::new("cmdline_preview"))
+                                .font(egui::FontId::monospace(12.0))
+                                // singleline defaults to clip_text(true), which
+                                // caps the widget at the available width; false
+                                // expands it to the full text so the ScrollArea
+                                // can scroll/select the whole command line.
+                                .clip_text(false))
+                        })
+                        .inner,
+                    tips_on,
+                    &self.cmd_line,
+                );
             });
         });
         

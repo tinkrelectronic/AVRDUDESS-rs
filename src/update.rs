@@ -1,3 +1,15 @@
+// Based on AVRDUDESS - A GUI for AVRDUDE
+// Original Copyright (C) 2013-2025, Zak Kemble
+// https://github.com/ZakKemble/AVRDUDESS
+// https://blog.zakkemble.net/avrdudess-a-gui-for-avrdude/
+//
+// Rust / egui port Copyright (C) 2026, tinkrelectonic
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+
 // Update checking (port of UpdateCheck.cs / FormUpdate.cs)
 // Fetches the release feed from versions.zakkemble.net and compares it with
 // the version this build reports.
@@ -8,8 +20,8 @@ use quick_xml::de;
 use serde::{Deserialize, Serialize};
 
 /// Current application version (original: AssemblyData.version).
-pub const APP_MAJOR: i32 = 1;
-pub const APP_MINOR: i32 = 0;
+pub const APP_MAJOR: i32 = 0;
+pub const APP_MINOR: i32 = 95;
 
 /// The current version as `(major, minor)`.
 pub fn app_version() -> (i32, i32) {

@@ -1,7 +1,14 @@
-// AVRDUDESS - A GUI for AVRDUDE
-// Native Linux Rust port of https://github.com/ZakKemble/AVRDUDESS
-// Copyright (C) 2013-2024, Zak Kemble
-// GNU GPL v3
+// Based on AVRDUDESS - A GUI for AVRDUDE
+// Original Copyright (C) 2013-2025, Zak Kemble
+// https://github.com/ZakKemble/AVRDUDESS
+// https://blog.zakkemble.net/avrdudess-a-gui-for-avrdude/
+//
+// Rust / egui port Copyright (C) 2026, tinkrelectonic
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
 
 mod avrdude;
 mod config;

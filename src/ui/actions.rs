@@ -1,3 +1,15 @@
+// Based on AVRDUDESS - A GUI for AVRDUDE
+// Original Copyright (C) 2013-2025, Zak Kemble
+// https://github.com/ZakKemble/AVRDUDESS
+// https://blog.zakkemble.net/avrdudess-a-gui-for-avrdude/
+//
+// Rust / egui port Copyright (C) 2026, tinkrelectonic
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+
 use super::*;
 
 impl App {
@@ -33,9 +45,11 @@ impl App {
         self.push_option_flags(&mut args);
         args.push_str(&format!(" -U {}:{}:\"{}\":{}", memory, op, file, fmt));
 
+        self.pending_file_op = Some((memory.to_string(), op_idx));
         self.loading = true;
         if !self.avrdude.launch(TaskKind::FileOp, &args) {
             self.loading = false;
+            self.pending_file_op = None;
             self.log.push_str("\nFailed to start avrdude.\n");
         }
     }
@@ -436,7 +450,17 @@ impl App {
                 }
                 self.log.push_str("\nRead fuse/lock values.\n");
             }
-            TaskKind::FileOp | TaskKind::FuseWrite => {}
+            TaskKind::FileOp => {
+                // After a successful Read, the target file now exists on disk
+                // with the chip's contents; refresh sizes and log usage
+                // (original: memoryUsageBar after read completion).
+                if let Some((_, op_idx)) = self.pending_file_op.take() {
+                    if out.success() && op_idx == 1 {
+                        self.update_file_sizes(true);
+                    }
+                }
+            }
+            TaskKind::FuseWrite => {}
         }
     }
 }
