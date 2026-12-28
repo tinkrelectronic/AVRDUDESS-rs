@@ -17,8 +17,42 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
-use quick_xml::{de, se};
+use quick_xml::de;
 use serde::{Deserialize, Serialize};
+
+// ---------------------------------------------------------------------------
+// XML output helpers
+// ---------------------------------------------------------------------------
+
+/// Serialize `value` under `root_tag` as pretty-printed XML (2-space indent)
+/// with an XML declaration, matching the original AVRDUDESS file format.
+fn to_pretty_xml<T: Serialize>(root_tag: &str, value: &T) -> Result<String, String> {
+    use quick_xml::events::{BytesDecl, Event};
+    use quick_xml::writer::Writer;
+
+    let mut buffer = Vec::new();
+    let mut writer = Writer::new_with_indent(&mut buffer, b' ', 2);
+    writer
+        .write_event(Event::Decl(BytesDecl::new("1.0", Some("utf-8"), None)))
+        .map_err(|e| format!("failed to write XML declaration: {}", e))?;
+    writer
+        .write_serializable(root_tag, value)
+        .map_err(|e| format!("failed to serialize XML: {}", e))?;
+    let xml = String::from_utf8(buffer).map_err(|e| format!("invalid UTF-8 in XML output: {}", e))?;
+
+    // .NET's XmlSerializer emits these namespace declarations on the root
+    // element of every config/presets file; add them so the output matches.
+    let xml = xml.replace(
+        &format!("<{}>", root_tag),
+        &format!(
+            "<{} xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">",
+            root_tag
+        ),
+    );
+    // .NET writes empty elements as "<tag />" (with a space); quick-xml writes
+    // "<tag/>". Normalize to match the original files.
+    Ok(xml.replace("/>", " />"))
+}
 
 // ---------------------------------------------------------------------------
 // Constants (from Form1.cs / ConfigData)
@@ -56,34 +90,51 @@ pub fn config_dir() -> PathBuf {
 // ---------------------------------------------------------------------------
 
 /// A saved programming preset.
+///
+/// Field names and order mirror the original AVRDUDESS `PresetData` class so
+/// that config.xml / presets.xml round-trip byte-for-byte with the C# version
+/// (and import real-world preset files).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PresetData {
-    pub name: String,
     pub programmer: String,
     pub mcu: String,
     pub port: String,
     pub baud: String,
     pub bitclock: String,
+    #[serde(rename = "flashFile")]
     pub flash_file: String,
+    #[serde(rename = "flashFormat")]
     pub flash_format: String,
+    #[serde(rename = "flashOp")]
     pub flash_op: String,
+    #[serde(rename = "EEPROMFile")]
     pub eeprom_file: String,
+    #[serde(rename = "EEPROMFormat")]
     pub eeprom_format: String,
+    #[serde(rename = "EEPROMOp")]
     pub eeprom_op: String,
     pub force: bool,
+    #[serde(rename = "disableVerify")]
     pub disable_verify: bool,
+    #[serde(rename = "disableFlashErase")]
     pub disable_flash_erase: bool,
+    #[serde(rename = "eraseFlashAndEEPROM")]
     pub erase_flash_and_eeprom: bool,
+    #[serde(rename = "doNotWrite")]
     pub do_not_write: bool,
     pub lfuse: String,
     pub hfuse: String,
     pub efuse: String,
+    #[serde(rename = "setFuses")]
     pub set_fuses: bool,
+    #[serde(rename = "lockBits")]
     pub lock_bits: String,
+    #[serde(rename = "setLock")]
     pub set_lock: bool,
     pub additional: String,
     pub verbosity: u8,
+    pub name: String,
 }
 
 impl Default for PresetData {
@@ -160,13 +211,16 @@ impl PresetData {
 
 /// Root element for presets.xml. quick-xml refuses to serialize a top-level
 /// `Vec<T>` ("cannot serialize sequence without defined root tag"), so the
-/// preset list is wrapped in this struct; each item serializes as a
-/// `<PresetData>` child (the field rename sets the per-item tag).
+/// preset list is wrapped in this struct; each item serializes as a `<Preset>`
+/// child (the field rename sets the per-item tag), matching the original
+/// AVRDUDESS `[XmlType(TypeName = "Preset")]` format.
 #[derive(Serialize, Deserialize)]
-struct PresetsFile {
-    #[serde(rename = "PresetData")]
+struct ArrayOfPreset {
+    #[serde(rename = "Preset")]
     items: Vec<PresetData>,
 }
+
+
 
 /// Manages the list of saved presets (presets.xml).
 pub struct Presets {
@@ -239,11 +293,10 @@ impl Presets {
     /// Save the presets list to disk.
     pub fn save(&self) -> Result<(), String> {
         // quick-xml cannot serialize a bare Vec<T> ("cannot serialize sequence
-        // without defined root tag"), which made every preset save fail; wrap
-        // the list in a named root element instead.
-        let wrapper = PresetsFile { items: self.items.clone() };
-        let xml = se::to_string(&wrapper)
-            .map_err(|e| format!("failed to serialize presets: {}", e))?;
+        // without defined root tag"), so wrap the list in a named root element.
+        // Pretty-print with an XML declaration to match the original AVRDUDESS format.
+        let wrapper = ArrayOfPreset { items: self.items.clone() };
+        let xml = to_pretty_xml("ArrayOfPreset", &wrapper)?;
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("failed to create config dir: {}", e))?;
@@ -258,13 +311,8 @@ impl Presets {
     pub fn load(&mut self) -> Result<(), String> {
         match fs::read_to_string(&self.path) {
             Ok(content) => {
-                // Prefer the wrapped format written by save(); also accept a
-                // bare sequence of <PresetData> elements (quick-xml can
-                // deserialize those even though it cannot serialize them).
-                match de::from_str::<PresetsFile>(&content)
-                    .map(|f| f.items)
-                    .or_else(|_| de::from_str::<Vec<PresetData>>(&content))
-                {
+                // Parse the original AVRDUDESS format: <ArrayOfPreset><Preset>.
+                match de::from_str::<ArrayOfPreset>(&content).map(|f| f.items) {
                     Ok(items) => self.items = items,
                     Err(e) => {
                         return Err(format!("failed to parse presets: {}", e));
@@ -298,72 +346,80 @@ impl Default for Presets {
 /// Version to skip during update checks (ConfigData.SkipVersion).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct SkipVersion {
+    #[serde(rename = "Major")]
     pub major: i32,
+    #[serde(rename = "Minor")]
     pub minor: i32,
-}
-
-/// Lenient Option deserializer: quick-xml serializes `None` as an empty
-/// element (`<tag/>`) that its struct deserializer rejects ("missing field"),
-/// which used to make the whole config.xml unparseable and silently reset
-/// every setting on launch. Treat a failed inner parse as `None` so one bad
-/// optional field can't discard the rest of the configuration.
-fn lenient_option<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
-where
-    T: serde::Deserialize<'de>,
-    D: serde::Deserializer<'de>,
-{
-    Option::<T>::deserialize(d).or_else(|_| Ok(None))
 }
 
 /// Window position (System.Drawing.Point equivalent).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct WindowLocation {
+    #[serde(rename = "X")]
     pub x: i32,
+    #[serde(rename = "Y")]
     pub y: i32,
 }
 
 /// Window size (System.Drawing.Size equivalent).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct WindowSize {
+    #[serde(rename = "Width")]
     pub width: i32,
+    #[serde(rename = "Height")]
     pub height: i32,
 }
 
 /// Application configuration (ConfigData from Config.cs).
+///
+/// Field names mirror the original C# `ConfigData` so config.xml round-trips
+/// with the AVRDUDESS format (camelCase/PascalCase element names).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ConfigData {
     /// Config file format version.
+    #[serde(rename = "configVersion")]
     pub config_version: u32,
     /// Unix timestamp of the last update check.
+    #[serde(rename = "updateCheck")]
     pub update_check: i64,
     /// Version to skip during update checks.
+    #[serde(rename = "skipVersion")]
     pub skip_version: SkipVersion,
     /// Tool tips enabled.
+    #[serde(rename = "toolTips")]
     pub tool_tips: bool,
     /// avrdude binary location (empty = search $PATH).
+    #[serde(rename = "avrdudeLoc")]
     pub avrdude_loc: String,
     /// avrdude.conf location (empty = auto-detect).
+    #[serde(rename = "avrdudeConfLoc")]
     pub avrdude_conf_loc: String,
     /// avr-size binary location (empty = search $PATH).
+    #[serde(rename = "avrSizeLoc")]
     pub avr_size_loc: String,
     /// Persistent window position across sessions.
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_option")]
+    #[serde(default, rename = "windowLocation", skip_serializing_if = "Option::is_none")]
     pub window_location: Option<WindowLocation>,
     /// Language to use.
     pub language: String,
     /// MCU IDs to hide from the dropdown list.
+    #[serde(rename = "hiddenMCUs")]
     pub hidden_mcus: HashSet<String>,
     /// Programmer IDs to hide from the dropdown list.
+    #[serde(rename = "hiddenProgrammers")]
     pub hidden_programmers: HashSet<String>,
     /// Settings from when the program was last closed.
+    #[serde(rename = "previousSettings")]
     pub previous_settings: PresetData,
     /// Enable saving settings when closing.
+    #[serde(rename = "usePreviousSettings")]
     pub use_previous_settings: bool,
     /// Persistent window size across sessions.
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_option")]
+    #[serde(default, rename = "windowSize", skip_serializing_if = "Option::is_none")]
     pub window_size: Option<WindowSize>,
     /// Check for updates on startup.
+    #[serde(rename = "checkForUpdates")]
     pub check_for_updates: bool,
 }
 
@@ -448,8 +504,8 @@ impl Config {
             d.config_version = CONFIG_VERSION;
             d
         };
-        let xml = se::to_string(&data)
-            .map_err(|e| format!("failed to serialize config: {}", e))?;
+        // Pretty-print with an XML declaration to match the original AVRDUDESS format.
+        let xml = to_pretty_xml("ConfigData", &data)?;
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("failed to create config dir: {}", e))?;
@@ -486,7 +542,7 @@ mod tests {
         p.force = true;
         p.verbosity = 2;
 
-        let xml = se::to_string(&p).expect("serialize preset");
+        let xml = to_pretty_xml("Preset", &p).expect("serialize preset");
         let parsed: PresetData = de::from_str(&xml).expect("deserialize preset");
 
         assert_eq!(parsed.name, "MyPreset");
@@ -546,10 +602,12 @@ mod tests {
 
         presets.save().expect("save presets");
 
-        // The file must be wrapped in a root element, not a bare sequence.
+        // The file must use the original AVRDUDESS shape: an XML declaration,
+        // an <ArrayOfPreset> root and <Preset> children.
         let xml = std::fs::read_to_string(&path).expect("read presets file");
-        assert!(xml.contains("<PresetsFile>"), "missing root element: {}", xml);
-        assert!(xml.contains("<PresetData>"), "missing item elements: {}", xml);
+        assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>"), "missing declaration: {}", xml);
+        assert!(xml.contains("<ArrayOfPreset "), "missing root element: {}", xml);
+        assert!(xml.contains("<Preset>"), "missing item elements: {}", xml);
 
         // Reload and verify contents survive.
         let mut reloaded = Presets::from_file(path.clone());
@@ -564,23 +622,15 @@ mod tests {
     }
 
     #[test]
-    fn presets_load_accepts_bare_sequence() {
-        // quick-xml can deserialize a bare sequence of <PresetData> elements
-        // even though it cannot serialize one; load() must accept that shape
-        // too (fallback path).
-        let path = std::env::temp_dir().join("avrdudess_test_presets_bare.xml");
-        let _ = std::fs::remove_file(&path);
+    fn presets_load_real_example_file() {
+        // The preset manager's import must accept real-world AVRDUDESS preset
+        // files (<ArrayOfPreset><Preset>), e.g. the one shipped in examples/.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/presets.xml");
+        let content = std::fs::read_to_string(&path).expect("read examples/presets.xml");
 
-        std::fs::write(&path, "<PresetData><name>a</name></PresetData>\
-            <PresetData><name>b</name></PresetData>").expect("write bare presets");
-
-        let mut presets = Presets::from_file(path.clone());
-        presets.load().expect("load bare presets");
-        assert_eq!(presets.items().len(), 2);
-        assert_eq!(presets.items()[0].name, "a");
-        assert_eq!(presets.items()[1].name, "b");
-
-        let _ = std::fs::remove_file(&path);
+        let parsed: ArrayOfPreset = de::from_str(&content).expect("parse example presets file");
+        assert_eq!(parsed.items.len(), 9);
+        assert!(!parsed.items[0].name.is_empty());
     }
 
     #[test]
@@ -607,7 +657,7 @@ mod tests {
         cfg.previous_settings.programmer = "usbasp".to_string();
         cfg.check_for_updates = false;
 
-        let xml = se::to_string(&cfg).expect("serialize config");
+        let xml = to_pretty_xml("ConfigData", &cfg).expect("serialize config");
         let parsed: ConfigData = de::from_str(&xml).expect("deserialize config");
 
         assert_eq!(parsed.config_version, CONFIG_VERSION);
@@ -631,10 +681,10 @@ mod tests {
         cfg.config_version = CONFIG_VERSION;
         cfg.avrdude_loc = "/usr/bin/avrdude".to_string();
 
-        let xml = se::to_string(&cfg).expect("serialize config");
+        let xml = to_pretty_xml("ConfigData", &cfg).expect("serialize config");
         // None fields must not be written as empty elements.
-        assert!(!xml.contains("<window_location"));
-        assert!(!xml.contains("<window_size"));
+        assert!(!xml.contains("<windowLocation"));
+        assert!(!xml.contains("<windowSize"));
 
         let parsed: ConfigData = de::from_str(&xml).expect("deserialize config");
         assert_eq!(parsed.avrdude_loc, "/usr/bin/avrdude");
@@ -642,20 +692,4 @@ mod tests {
         assert!(parsed.window_size.is_none());
     }
 
-    #[test]
-    fn config_data_parses_legacy_empty_option_elements() {
-        // Config files written by the buggy version contain empty elements for
-        // None Option fields; they must still load (as None) instead of being
-        // rejected wholesale.
-        let xml = "<ConfigData><config_version>1</config_version><update_check>0</update_check>\
-            <skip_version><major>0</major><minor>0</minor></skip_version><tool_tips>true</tool_tips>\
-            <avrdude_loc>/usr/bin/avrdude</avrdude_loc><window_location/><window_size/>\
-            <language>english</language><use_previous_settings>true</use_previous_settings>\
-            <check_for_updates>true</check_for_updates></ConfigData>";
-
-        let parsed: ConfigData = de::from_str(xml).expect("deserialize legacy config");
-        assert_eq!(parsed.avrdude_loc, "/usr/bin/avrdude");
-        assert!(parsed.window_location.is_none());
-        assert!(parsed.window_size.is_none());
-    }
 }
