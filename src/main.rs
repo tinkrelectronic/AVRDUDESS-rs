@@ -10,6 +10,11 @@
 // the Free Software Foundation, either version 3 of the License, or
 // (at your option) any later version.
 
+// On Windows, build as a GUI app instead of a console app so launching the
+// executable never attaches/spawns a command prompt window. Ignored on other
+// platforms.
+#![windows_subsystem = "windows"]
+
 mod avrdude;
 mod config;
 mod fuses;
@@ -25,7 +30,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "AVRDUDESS Linux Port",
+        "AVRDUDESS",
         options,
          Box::new(|cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::light());

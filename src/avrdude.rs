@@ -122,16 +122,26 @@ pub const USBASP_FREQS: &[UsbAspFreq] = &[
     UsbAspFreq { name: "500 Hz (2000)", bit_clock: Some("2000"), freq: 500 },
 ];
 
-/// Enumerate selectable avrdude ports: `/dev/ttyUSB*`, `/dev/ttyACM*`, and
-/// real (backed) `/dev/ttyS*` ports, sorted alphabetically, followed by a
-/// fixed `usb` entry for libusb/HID programmers (usbasp, pickit — they
-/// enumerate the device themselves and ignore `-P`).
+/// Enumerate selectable avrdude ports for the current platform, sorted
+/// alphabetically, followed by a fixed `usb` entry for libusb/HID programmers
+/// (usbasp, pickit — they enumerate the device themselves and ignore `-P`).
 ///
-/// Legacy motherboard UARTs (`/dev/ttyS0` etc.) exist as device nodes even
-/// when no hardware backs them; opening one blocks forever. They are filtered
-/// out by checking that the sysfs `device` symlink exists (real 8250-style
-/// ports have it, phantom ones do not). USB serial ports are always kept.
+/// - Linux: `/dev/ttyUSB*`, `/dev/ttyACM*`, and real (backed) `/dev/ttyS*`.
+/// - macOS: USB-to-serial adapters under `/dev/cu.*` (usbserial, usbmodem,
+///   wchusbserial, SLAB/FTDI chips).
+/// - Windows: `COM*` ports registered under the serial-comm device map.
 pub fn list_ports() -> Vec<String> {
+    let mut ports: Vec<String> = platform_ports();
+    ports.sort();
+    // The fixed `usb` entry is appended after the real serial ports so it
+    // doesn't disturb the default selection when nothing was saved before.
+    ports.push("usb".to_string());
+    ports
+}
+
+/// Platform-specific serial port enumeration (see [`list_ports`]).
+#[cfg(target_os = "linux")]
+fn platform_ports() -> Vec<String> {
     let mut ports: Vec<String> = Vec::new();
     if let Ok(entries) = std::fs::read_dir("/dev") {
         for entry in entries.flatten() {
@@ -143,18 +153,133 @@ pub fn list_ports() -> Vec<String> {
             }
         }
     }
-    ports.sort();
-    // The fixed `usb` entry is appended after the real serial ports so it
-    // doesn't disturb the default selection when nothing was saved before.
-    ports.push("usb".to_string());
     ports
 }
 
 /// True if a `/dev/ttyS*` device node is backed by real hardware, checked via
-/// the sysfs `device` symlink under `/sys/class/tty/<name>/`.
+/// the sysfs `device` symlink under `/sys/class/tty/<name>/`. Legacy
+/// motherboard UARTs exist as device nodes even when no hardware backs them;
+/// opening one blocks forever. USB serial ports are always kept.
+#[cfg(target_os = "linux")]
 fn tty_is_backed(name: &str) -> bool {
     let path = format!("/sys/class/tty/{}/device", name);
     std::path::Path::new(&path).exists()
+}
+
+/// macOS: USB-to-serial adapters appear as `/dev/cu.<vendor>...` call-out
+/// ports (usbserial, usbmodem, wchusbserial for CH340, SLAB/FTDI chips).
+/// Bluetooth (`cu.bluetooth-*`) and other non-serial devices are skipped.
+#[cfg(target_os = "macos")]
+fn platform_ports() -> Vec<String> {
+    let mut ports: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/dev") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("cu.") && is_usb_serial(&name.to_lowercase()) {
+                ports.push(format!("/dev/{}", name));
+            }
+        }
+    }
+    ports
+}
+
+/// True if a `/dev/cu.*` name looks like a USB-to-serial adapter (and not,
+/// e.g., a Bluetooth serial proxy).
+#[cfg(target_os = "macos")]
+fn is_usb_serial(name: &str) -> bool {
+    !name.contains("bluetooth") && (name.contains("usb") || name.contains("slab")
+        || name.contains("ftdi") || name.contains("wchusb"))
+}
+
+/// Windows: COM ports are registered under the serial-comm device map. Query
+/// it with `reg.exe` (no extra dependency) and keep the `COM<n>` value names.
+#[cfg(target_os = "windows")]
+fn platform_ports() -> Vec<String> {
+    let mut ports: Vec<String> = Vec::new();
+    // CREATE_NO_WINDOW so the console query doesn't flash a window.
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let output = std::process::Command::new("reg")
+        .args(["query", r"HKLM\HARDWARE\DEVICEMAP\SERIALCOMM"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    if let Ok(out) = output {
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            // Lines look like: "    COM3    REG_SZ    \Device\Serial0" (or
+            // "\Registry\Machine\..."). The port name is the first token.
+            let mut words = line.split_whitespace();
+            if let Some(name) = words.next() {
+                if name.len() > 3 && name.starts_with("COM")
+                    && name[3..].chars().all(|c| c.is_ascii_digit())
+                {
+                    ports.push(name.to_string());
+                }
+            }
+        }
+    }
+    ports
+}
+
+/// Platform-specific avrdude.conf locations to try, in order, when no
+/// explicit path is configured (see [`Avrdude::find_conf`]).
+#[cfg(target_os = "linux")]
+fn default_conf_candidates(_binary: &str) -> Vec<std::path::PathBuf> {
+    vec![
+        std::path::PathBuf::from("/etc/avrdude.conf"),
+        std::path::PathBuf::from("/usr/local/etc/avrdude.conf"),
+    ]
+}
+
+/// macOS: Homebrew (Apple Silicon and Intel) and MacPorts layouts.
+#[cfg(target_os = "macos")]
+fn default_conf_candidates(_binary: &str) -> Vec<std::path::PathBuf> {
+    vec![
+        std::path::PathBuf::from("/opt/homebrew/etc/avrdude.conf"),
+        std::path::PathBuf::from("/usr/local/etc/avrdude.conf"),
+        std::path::PathBuf::from("/opt/local/etc/avrdude.conf"),
+    ]
+}
+
+/// Windows: avrdude.conf usually sits next to the avrdude binary (the
+/// installer and portable builds keep them together). Resolve the binary on
+/// $PATH, then check its directory; also check a couple of common install
+/// locations.
+#[cfg(target_os = "windows")]
+fn default_conf_candidates(binary: &str) -> Vec<std::path::PathBuf> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+
+    // 1. Next to the configured binary, if it is an explicit path.
+    let binary_path = std::path::Path::new(binary);
+    if binary_path.is_absolute() || binary.contains('\\') || binary.contains('/') {
+        if let Some(dir) = binary_path.parent() {
+            candidates.push(dir.join("avrdude.conf"));
+        }
+    }
+
+    // 2. Next to the avrdude found on $PATH (avrdude.exe or avrdude).
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            for exe in ["avrdude.exe", "avrdude"] {
+                let candidate = dir.join(exe);
+                if candidate.is_file() {
+                    if let Some(dir) = candidate.parent() {
+                        candidates.push(dir.join("avrdude.conf"));
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Common install locations (Pololo/WinAVR-style layouts).
+    for base in ["ProgramFiles", "ProgramW6432", "LocalAppData"] {
+        if let Ok(dir) = std::env::var(base) {
+            candidates.push(std::path::Path::new(&dir).join("avrdude").join("avrdude.conf"));
+        }
+    }
+
+    candidates
 }
 
 /// Maximum parent-chain depth walked by the effective-value accessors
@@ -379,6 +504,24 @@ pub enum ProcessEvent {
     Finished(TaskKind, ProcessOutput),
 }
 
+/// Build a Command for the avrdude binary with piped stdio and
+/// platform-specific creation flags. On Windows, avrdude is a console
+/// application; without CREATE_NO_WINDOW, spawning it from this GUI app
+/// flashes a console window for every run.
+fn new_command(binary: &str, args: &[String]) -> Command {
+    let mut cmd = Command::new(binary);
+    cmd.args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// Handles the avrdude binary: version, config parsing, launching processes.
 pub struct Avrdude {
     pub version: String,
@@ -449,8 +592,8 @@ impl Avrdude {
         self.active_task = None;
     }
 
-    /// Find avrdude.conf: explicit path first, then /etc, then
-    /// /usr/local/etc.
+    /// Find avrdude.conf: explicit path first, then the platform's default
+    /// locations (see [`default_conf_candidates`]).
     pub fn find_conf(&self) -> Option<String> {
         if !self.conf_loc.is_empty() {
             let p = std::path::Path::new(&self.conf_loc);
@@ -458,13 +601,10 @@ impl Avrdude {
                 return Some(self.conf_loc.clone());
             }
         }
-        let etc = "/etc/avrdude.conf";
-        if std::path::Path::new(etc).exists() {
-            return Some(etc.to_string());
-        }
-        let local = "/usr/local/etc/avrdude.conf";
-        if std::path::Path::new(local).exists() {
-            return Some(local.to_string());
+        for candidate in default_conf_candidates(&self.binary) {
+            if candidate.exists() {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
         }
         None
     }
@@ -553,10 +693,7 @@ impl Avrdude {
     fn run_sync(&self, args: &str) -> Option<ProcessOutput> {
         let argv = self.build_args(args);
         let start = Instant::now();
-        let output = Command::new(&self.binary)
-            .args(&argv)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+        let output = new_command(&self.binary, &argv)
             .output()
             .ok()?;
         Some(ProcessOutput {
@@ -584,12 +721,7 @@ impl Avrdude {
         let argv = self.build_args(args);
         let binary = self.binary.clone();
 
-        let mut child = match Command::new(&binary)
-            .args(&argv)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        {
+        let mut child = match new_command(&binary, &argv).spawn() {
             Ok(c) => c,
             Err(_) => {
                 self.active_task = None;
@@ -1077,10 +1209,8 @@ fn split_args(input: &str) -> Vec<String> {
 /// second output line's first two columns (text, data) and sums them.
 /// Returns None if the binary fails or the output can't be parsed.
 pub fn avr_size(binary: &str, file: &str) -> Option<i32> {
-    let output = Command::new(binary)
-        .arg(file)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+    let args = vec![file.to_string()];
+    let output = new_command(binary, &args)
         .output()
         .ok()?;
     if !output.status.success() {
