@@ -642,8 +642,10 @@ impl App {
             // (original: read-only txtCmdLine box). Full-width like the console
             // log, one line tall, horizontally scrollable when it overflows so
             // the whole line stays selectable/copyable.
+            let full_w = ui.available_width();
             self.update_cmd_line();
             egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_max_width(full_w - ui.spacing().item_spacing.x * 2.0);
                 let mut cmd_view: &str = &self.cmd_line;
                 tip(
                     egui::ScrollArea::horizontal()
@@ -651,6 +653,7 @@ impl App {
                         .show(ui, |ui| {
                             ui.add(egui::TextEdit::singleline(&mut cmd_view)
                                 .id(egui::Id::new("cmdline_preview"))
+                                .desired_width(ui.available_width())
                                 .font(egui::FontId::monospace(12.0))
                                 // singleline defaults to clip_text(true), which
                                 // caps the widget at the available width; false
