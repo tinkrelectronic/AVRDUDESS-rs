@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 /// Current application version (original: AssemblyData.version).
 pub const APP_MAJOR: i32 = 0;
-pub const APP_MINOR: i32 = 95;
+pub const APP_MINOR: i32 = 96;
 
 /// The current version as `(major, minor)`.
 pub fn app_version() -> (i32, i32) {

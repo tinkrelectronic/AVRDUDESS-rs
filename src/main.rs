@@ -39,11 +39,11 @@ fn main() -> eframe::Result<()> {
                 style.visuals.widgets.hovered.bg_fill = egui::Color32::from_gray(245);
                 style.visuals.widgets.active.bg_fill = egui::Color32::from_gray(235);
                 style.visuals.widgets.inactive.bg_stroke =
-                    egui::Stroke::new(1.0, egui::Color32::from_gray(140));
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_gray(140));
                 style.visuals.widgets.hovered.bg_stroke =
-                    egui::Stroke::new(1.0, egui::Color32::from_gray(80));
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_gray(80));
                 style.visuals.widgets.active.bg_stroke =
-                    egui::Stroke::new(1.5, egui::Color32::BLACK);
+                    egui::Stroke::new(1.5_f32, egui::Color32::BLACK);
                 });
             Ok(Box::new(ui::App::default()))
             }),

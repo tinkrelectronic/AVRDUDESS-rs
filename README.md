@@ -36,5 +36,8 @@ The latest AVRDUDE can be downloaded from [https://github.com/avrdudes/avrdude/r
 Rustup (setup for targets)
 
 cargo build --release (linux)
+
 cargo build --release --target x86_64-pc-windows-gnu (windows)
+
+In theory it should work on Windows and Mac too - if compiled to those tagets, however I'm Linux only.
 
