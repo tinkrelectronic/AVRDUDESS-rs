@@ -34,6 +34,17 @@ fn main() -> eframe::Result<()> {
         options,
          Box::new(|cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::light());
+            cc.egui_ctx.style_mut(|style| {
+                style.visuals.widgets.inactive.bg_fill = egui::Color32::WHITE;
+                style.visuals.widgets.hovered.bg_fill = egui::Color32::from_gray(245);
+                style.visuals.widgets.active.bg_fill = egui::Color32::from_gray(235);
+                style.visuals.widgets.inactive.bg_stroke =
+                    egui::Stroke::new(1.0, egui::Color32::from_gray(140));
+                style.visuals.widgets.hovered.bg_stroke =
+                    egui::Stroke::new(1.0, egui::Color32::from_gray(80));
+                style.visuals.widgets.active.bg_stroke =
+                    egui::Stroke::new(1.5, egui::Color32::BLACK);
+                });
             Ok(Box::new(ui::App::default()))
             }),
     )

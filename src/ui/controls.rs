@@ -339,7 +339,20 @@ impl App {
                                 cols[0].checkbox(&mut self.opt_erase_flash_and_eeprom, "Erase flash and EEPROM (-e)");
 
                                 cols[1].checkbox(&mut self.opt_do_not_write, "Do not write (-n)");
-                                cols[1].checkbox(&mut self.opt_verbose, "Enable verbose output (-v)");
+                                // Verbosity combo (original: cmdVerbose, 0-4).
+                                cols[1].horizontal(|ui| {
+                                    ui.label("Verbose:");
+                                    egui::ComboBox::from_id_salt("verbosity")
+                                        .width(45.0)
+                                        .selected_text(self.verbosity.to_string())
+                                        .show_ui(ui, |ui| {
+                                            for v in 0u8..=4 {
+                                                if ui.selectable_label(self.verbosity == v, v.to_string()).clicked() {
+                                                    self.verbosity = v;
+                                                }
+                                            }
+                                        });
+                                });
                             });
                         });
 
@@ -558,7 +571,7 @@ impl App {
                                     self.fuse_hex[1] = hex_text;
                                 }
 
-                                ui.checkbox(&mut self.config.data.previous_settings.set_fuses, "Set fuses");
+                                ui.checkbox(&mut self.opt_set_fuses, "Set fuses");
                             });
 
                             // E row: input + fuse calculator link to the right.
@@ -610,7 +623,7 @@ impl App {
                             // Set lock indented to align under the Read button above.
                             ui.horizontal(|ui| {
                                 ui.add_space(24.0);
-                                ui.checkbox(&mut self.config.data.previous_settings.set_lock, "Set lock");
+                                ui.checkbox(&mut self.opt_set_lock, "Set lock");
                             });
 
                             // Full-width Bit... button at the bottom of the panel.
