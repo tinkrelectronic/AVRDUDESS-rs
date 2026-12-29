@@ -5,7 +5,7 @@ This is a GUI for AVRDUDE ([https://github.com/avrdudes/avrdude/](https://github
 
 Forked from https://github.com/ZakKemble/AVRDUDESS
 
-Ported to linux by TinkRElectronic
+Ported by TinkRElectronic
 
 Why? I like AVRDUDESS, I have used it for years. I really felt it deserved a linux port, I also wanted to port it to a more cross os compatability language.
 
@@ -33,7 +33,8 @@ The latest AVRDUDE can be downloaded from [https://github.com/avrdudes/avrdude/r
 
 ## Building
 
-Rust
+Rustup (setup for targets)
 
-cargo build ==release
+cargo build --release (linux)
+cargo build --release --target x86_64-pc-windows-gnu (windows)
 

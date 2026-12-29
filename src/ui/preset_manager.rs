@@ -357,6 +357,15 @@ impl App {
         preset.erase_flash_and_eeprom = self.opt_erase_flash_and_eeprom;
         preset.do_not_write = self.opt_do_not_write;
         preset.additional = self.additional_args.clone();
+        // Fuses / lock bits / verbosity (original: makePresetData captures
+        // txtLFuse/txtHFuse/txtEFuse/txtLock, cbSetFuses/cbSetLock, cmdVerbose).
+        preset.lfuse = self.fuse_hex[0].clone();
+        preset.hfuse = self.fuse_hex[1].clone();
+        preset.efuse = self.fuse_hex[2].clone();
+        preset.lock_bits = self.fuse_hex[3].clone();
+        preset.set_fuses = self.opt_set_fuses;
+        preset.set_lock = self.opt_set_lock;
+        preset.verbosity = self.verbosity;
         preset
     }
 
@@ -521,9 +530,16 @@ impl App {
 
     /// Copy the current UI state into `config.data.previous_settings` so it
     /// can be restored on the next launch (Form1.cs SaveSettings behavior).
+    /// When "use previous settings" is off, store an empty preset instead
+    /// (original: Form1_FormClosing saves makePresetData("") only when
+    /// usePreviousSettings is on, otherwise a fresh PresetData).
     pub(super) fn sync_previous_settings(&mut self) {
-        let preset = self.current_preset_data("previous");
-        self.config.data.previous_settings = preset;
+        if self.config.data.use_previous_settings {
+            let preset = self.current_preset_data("previous");
+            self.config.data.previous_settings = preset;
+        } else {
+            self.config.data.previous_settings = PresetData::default();
+        }
     }
 
 }

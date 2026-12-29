@@ -122,7 +122,12 @@ pub struct App {
     pub opt_disable_flash_erase: bool,
     pub opt_erase_flash_and_eeprom: bool,
     pub opt_do_not_write: bool,
-    pub opt_verbose: bool,
+    /// Verbosity level 0-4 (original: cmdVerbose; each level adds one -v).
+    pub verbosity: u8,
+    /// "Set fuses" checkbox state (original: cbSetFuses; saved via previous_settings).
+    pub opt_set_fuses: bool,
+    /// "Set lock" checkbox state (original: cbSetLock; saved via previous_settings).
+    pub opt_set_lock: bool,
     /// Raw extra avrdude arguments (original: txtAdditional).
     pub additional_args: String,
     /// Screen rect of the Flash file row, used as a drag-and-drop target.
@@ -199,7 +204,9 @@ impl Default for App {
             opt_disable_flash_erase: false,
             opt_erase_flash_and_eeprom: false,
             opt_do_not_write: false,
-            opt_verbose: false,
+            verbosity: 0,
+            opt_set_fuses: false,
+            opt_set_lock: false,
             additional_args: String::new(),
             flash_row_rect: None,
             eeprom_row_rect: None,
@@ -214,13 +221,6 @@ impl Default for App {
         // Load saved configuration and presets (fall back to defaults).
         let _ = app.config.load();
         let _ = app.presets.load();
-
-        // Restore baud rate / bit clock from the previous session's settings
-        // (original: loadPreviousSettings sets txtBaudRate/txtBitClock).
-        if app.config.data.use_previous_settings {
-            app.baud = app.config.data.previous_settings.baud.clone();
-            app.bitclock = app.config.data.previous_settings.bitclock.clone();
-        }
 
         // Preselect the first preset (the "Default" one is bumped to the top).
         if !app.presets.items().is_empty() {
@@ -248,19 +248,90 @@ impl Default for App {
             app.mcu_idx = Some(0);
         }
 
-        // Enumerate serial ports; preselect the saved previous port if it is
-        // still present, otherwise the first one.
+        // Enumerate serial ports; preselect the first one as a fallback.
         app.ports = list_ports();
         if !app.ports.is_empty() {
-            let saved = &app.config.data.previous_settings.port;
-            app.port_idx = if app.config.data.use_previous_settings && !saved.is_empty() {
-                app.ports.iter().position(|p| p == saved)
-            } else {
-                None
-            };
-            if app.port_idx.is_none() {
-                app.port_idx = Some(0);
+            app.port_idx = Some(0);
+        }
+
+        // Restore the previous session's settings (original: Form1_Shown calls
+        // loadPresetData(Config.Prop.previousSettings), which restores every
+        // field). Saved IDs are mapped back to display indices; anything not
+        // found (e.g. a now-unplugged port or hidden MCU) keeps its default.
+        if app.config.data.use_previous_settings {
+            let ps = app.config.data.previous_settings.clone();
+
+            if !ps.programmer.is_empty() {
+                if let Some(pos) = app.visible_programmers().iter()
+                    .position(|p| p.id() == ps.programmer)
+                {
+                    app.programmer_idx = Some(pos);
+                }
             }
+            if !ps.mcu.is_empty() {
+                if let Some(pos) = app.visible_mcus().iter()
+                    .position(|m| m.id() == ps.mcu)
+                {
+                    app.mcu_idx = Some(pos);
+                }
+            }
+            if !ps.port.is_empty() {
+                if let Some(pos) = app.ports.iter().position(|p| p == &ps.port) {
+                    app.port_idx = Some(pos);
+                }
+            }
+
+            app.baud = ps.baud.clone();
+            app.bitclock = ps.bitclock.clone();
+
+            if !ps.flash_file.is_empty() {
+                app.flash_file = Some(ps.flash_file.clone());
+            }
+            if !ps.eeprom_file.is_empty() {
+                app.eeprom_file = Some(ps.eeprom_file.clone());
+            }
+            if let Some(pos) = FILE_FORMATS.iter().position(|f| f.ext == ps.flash_format) {
+                app.flash_fmt_idx = pos;
+            }
+            if let Some(pos) = FILE_FORMATS.iter().position(|f| f.ext == ps.eeprom_format) {
+                app.eeprom_fmt_idx = pos;
+            }
+            if let Some(pos) = OPS.iter().position(|o| o.1 == ps.flash_op) {
+                app.flash_op_idx = pos;
+            }
+            if let Some(pos) = OPS.iter().position(|o| o.1 == ps.eeprom_op) {
+                app.eeprom_op_idx = pos;
+            }
+
+            app.opt_force = ps.force;
+            app.opt_disable_verify = ps.disable_verify;
+            app.opt_disable_flash_erase = ps.disable_flash_erase;
+            app.opt_erase_flash_and_eeprom = ps.erase_flash_and_eeprom;
+            app.opt_do_not_write = ps.do_not_write;
+            app.verbosity = ps.verbosity.min(4);
+            app.opt_set_fuses = ps.set_fuses;
+            app.opt_set_lock = ps.set_lock;
+
+            app.fuse_hex = [
+                ps.lfuse.clone(),
+                ps.hfuse.clone(),
+                ps.efuse.clone(),
+                ps.lock_bits.clone(),
+            ];
+            if ps.lfuse.is_empty() {
+                app.fuse_hex[0] = "FF".to_string();
+            }
+            if ps.hfuse.is_empty() {
+                app.fuse_hex[1] = "FF".to_string();
+            }
+            if ps.efuse.is_empty() {
+                app.fuse_hex[2] = "FF".to_string();
+            }
+            if ps.lock_bits.is_empty() {
+                app.fuse_hex[3] = "FF".to_string();
+            }
+
+            app.additional_args = ps.additional.clone();
         }
 
         app
@@ -576,7 +647,8 @@ impl eframe::App for App {
                             egui::TextEdit::multiline(&mut log_view)
                                 .id(egui::Id::new("log_text"))
                                 .font(egui::FontId::monospace(12.0))
-								.text_color(egui::Color32::WHITE),
+								.text_color(egui::Color32::WHITE)
+                                .desired_width(f32::INFINITY),
                         )
                     });
 
@@ -791,12 +863,12 @@ impl eframe::App for App {
                 .default_size([320.0, 280.0])
                 .show(ctx, |ui| {
                     ui.vertical_centered(|ui| {
-                        ui.heading("AVRDUDESS Linux Port");
+                        ui.heading("AVRDUDESS Unofficial Port");
                         ui.label("A GUI for AVRDUDE Ported by TinkRelectronic");
                         ui.add_space(8.0);
                         ui.label(format!("Version {}.{}", app_version().0, app_version().1));
                         ui.label("Copyright © 2025 Zak Kemble");
-                        ui.label( "TinkRElectronic (Linux / Rust port)");
+                        ui.label( "TinkRElectronic (Rust port)");
                         ui.label( "Unofficial Port");
                         ui.label( "GPL-3.0");
                         ui.add_space(12.0);

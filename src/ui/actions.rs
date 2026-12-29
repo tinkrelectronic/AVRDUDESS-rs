@@ -88,7 +88,8 @@ impl App {
         if self.opt_do_not_write {
             args.push_str(" -n");
         }
-        if self.opt_verbose {
+        // Original: CmdLine adds one -v per verbosity level (0-4).
+        for _ in 0..self.verbosity {
             args.push_str(" -v");
         }
         let extra = self.additional_args.trim();

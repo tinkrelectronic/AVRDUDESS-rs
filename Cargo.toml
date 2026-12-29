@@ -3,7 +3,7 @@ name = "avrdudess-rs"
 version = "0.9.5"
 edition = "2021"
 rust-version = "1.85.1"
-description = "AVRDUDESS - A GUI for AVRDUDE (native Linux port)"
+description = "AVRDUDESS - A GUI for AVRDUDE (cross-platform port)"
 license = "GPL-3.0-only"
 
 [dependencies]

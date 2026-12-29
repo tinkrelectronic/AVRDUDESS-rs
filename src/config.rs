@@ -70,9 +70,35 @@ pub const CONFIG_VERSION: u32 = 1;
 // Config directory resolution
 // ---------------------------------------------------------------------------
 
-/// Resolve the config directory: `$XDG_CONFIG_HOME/avrdudess`, falling back
-/// to `~/.config/avrdudess`.
+/// Resolve the config directory per platform:
+/// - Windows: `%APPDATA%\avrdudess` (matches the original C# AVRDUDESS).
+/// - macOS: `~/Library/Application Support/avrdudess`.
+/// - Linux: `$XDG_CONFIG_HOME/avrdudess`, falling back to `~/.config/avrdudess`.
 pub fn config_dir() -> PathBuf {
+    platform_config_dir()
+}
+
+#[cfg(target_os = "windows")]
+fn platform_config_dir() -> PathBuf {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        return PathBuf::from(appdata).join("avrdudess");
+    }
+    PathBuf::from(".")
+}
+
+#[cfg(target_os = "macos")]
+fn platform_config_dir() -> PathBuf {
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("avrdudess");
+    }
+    PathBuf::from(".")
+}
+
+#[cfg(target_os = "linux")]
+fn platform_config_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("XDG_CONFIG_HOME") {
         let p = PathBuf::from(dir);
         if p.is_absolute() {
