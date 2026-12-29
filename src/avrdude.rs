@@ -191,35 +191,79 @@ fn is_usb_serial(name: &str) -> bool {
         || name.contains("ftdi") || name.contains("wchusb"))
 }
 
-/// Windows: COM ports are registered under the serial-comm device map. Query
-/// it with `reg.exe` (no extra dependency) and keep the `COM<n>` value names.
+/// Windows: enumerate COM ports with `reg.exe`. Two sources are merged so a stale or empty device map can't
+/// hide a port that Device Manager shows:
+///
+/// 1. `HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` — value *data* is the `COM<n>`
+///    port name (this key is sometimes stale/empty after hot-plug).
+/// 2. `HKLM\SYSTEM\CurrentControlSet\Enum\USB` (recursive) — USB serial
+///    adapters' instance keys end in a `(COM<n>)` suffix, the same text Device
+///    Manager displays.
 #[cfg(target_os = "windows")]
 fn platform_ports() -> Vec<String> {
     let mut ports: Vec<String> = Vec::new();
-    // CREATE_NO_WINDOW so the console query doesn't flash a window.
+
+    // CREATE_NO_WINDOW so the console queries don't flash a window.
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    let output = std::process::Command::new("reg")
-        .args(["query", r"HKLM\HARDWARE\DEVICEMAP\SERIALCOMM"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    if let Ok(out) = output {
-        let text = String::from_utf8_lossy(&out.stdout);
+    let reg_query = |args: &[&str]| -> Option<String> {
+        let out = std::process::Command::new("reg")
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+
+    // Source 1: the serial-comm device map. Value lines look like
+    // "    \Device\Serial0    REG_SZ    COM1" — the value name is the device
+    // path and the COM port is the data (last token).
+    if let Some(text) = reg_query(&["query", r"HKLM\HARDWARE\DEVICEMAP\SERIALCOMM"]) {
         for line in text.lines() {
-            // Lines look like: "    COM3    REG_SZ    \Device\Serial0" (or
-            // "\Registry\Machine\..."). The port name is the first token.
             let mut words = line.split_whitespace();
-            if let Some(name) = words.next() {
-                if name.len() > 3 && name.starts_with("COM")
-                    && name[3..].chars().all(|c| c.is_ascii_digit())
-                {
-                    ports.push(name.to_string());
+            // Skip the value name and its type; the data is what remains.
+            words.next();
+            words.next();
+            if let Some(data) = words.next() {
+                if is_com_name(data) {
+                    ports.push(data.to_string());
                 }
             }
         }
     }
-    ports
+
+    // Source 2: USB device enumeration, recursively (`/s`). Serial adapters'
+    // instance keys end in "(COMn)" — the same text Device Manager shows. This
+    // catches ports missing from or stale in source 1.
+    if let Some(text) = reg_query(&["query", r"HKLM\SYSTEM\CurrentControlSet\Enum\USB", "/s"]) {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if let Some(idx) = trimmed.rfind("(COM") {
+                let token = &trimmed[idx..];
+                if token.ends_with(')') && is_com_name(&token[1..token.len() - 1]) {
+                    ports.push(token[1..token.len() - 1].to_string());
+                }
+            }
+        }
+    }
+
+    // Deduplicate, keeping first-seen order.
+    let mut seen: Vec<String> = Vec::new();
+    for port in ports {
+        if !seen.contains(&port) {
+            seen.push(port);
+        }
+    }
+    seen
+}
+
+/// True for a bare `COM<n>` port name (e.g. "COM1", "COM23").
+#[cfg(target_os = "windows")]
+fn is_com_name(name: &str) -> bool {
+    name.len() > 3
+        && name.starts_with("COM")
+        && name[3..].chars().all(|c| c.is_ascii_digit())
 }
 
 /// Platform-specific avrdude.conf locations to try, in order, when no

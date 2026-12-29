@@ -791,12 +791,12 @@ impl eframe::App for App {
                 .default_size([320.0, 280.0])
                 .show(ctx, |ui| {
                     ui.vertical_centered(|ui| {
-                        ui.heading("AVRDUDESS Linux Port");
+                        ui.heading("AVRDUDESS Unofficial Port");
                         ui.label("A GUI for AVRDUDE Ported by TinkRelectronic");
                         ui.add_space(8.0);
                         ui.label(format!("Version {}.{}", app_version().0, app_version().1));
                         ui.label("Copyright © 2025 Zak Kemble");
-                        ui.label( "TinkRElectronic (Linux / Rust port)");
+                        ui.label( "TinkRElectronic (Rust port)");
                         ui.label( "Unofficial Port");
                         ui.label( "GPL-3.0");
                         ui.add_space(12.0);
