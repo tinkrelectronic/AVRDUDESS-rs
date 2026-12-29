@@ -875,9 +875,9 @@ impl eframe::App for App {
 
                         // Links (lnkHome / linkLabel1 in the original).
                      
-                        if ui.add(egui::Button::new("https://github.com/tinkrelectronic/AVRDUDESS")
+                        if ui.add(egui::Button::new("https://github.com/tinkrelectronic/AVRDUDESS-rs")
                             .frame(false).small()).clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::same_tab("https://github.com/tinkrelectronic/AVRDUDESS"));
+                            ui.ctx().open_url(egui::OpenUrl::same_tab("https://github.com/tinkrelectronic/AVRDUDESS-rs"));
                         }
                         ui.add_space(8.0);
 

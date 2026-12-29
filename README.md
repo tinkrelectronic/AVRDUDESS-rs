@@ -3,7 +3,7 @@
 This is a GUI for AVRDUDE ([https://github.com/avrdudes/avrdude/](https://github.com/avrdudes/avrdude/)).
 
 
-Forked from https://github.com/ZakKemble/AVRDUDESS
+Ported From https://github.com/ZakKemble/AVRDUDESS
 
 Ported by TinkRElectronic
 
