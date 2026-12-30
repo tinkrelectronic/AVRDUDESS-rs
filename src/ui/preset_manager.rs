@@ -265,12 +265,14 @@ impl App {
                     });
 
                     // Inline prompt (text input for New/Rename, or confirmation).
-                    if let Some(prompt) = self.pm_prompt.clone() {
+                    // Bind the text edit to the stored prompt itself; cloning it
+                    // would discard typed characters on every repaint.
+                    if let Some(prompt) = &mut self.pm_prompt {
                         match prompt {
-                            PmPrompt::NewName(mut name) | PmPrompt::Rename(_, mut name) => {
+                            PmPrompt::NewName(name) | PmPrompt::Rename(_, name) => {
                                 ui.horizontal(|ui| {
                                     ui.label("Name:");
-                                    ui.add(egui::TextEdit::singleline(&mut name));
+                                    ui.add(egui::TextEdit::singleline(name));
                                     if ui.button("OK").clicked() {
                                         action = Some(PmWindowAction::SubmitPrompt(name.clone()));
                                     }
@@ -281,7 +283,7 @@ impl App {
                             }
                             PmPrompt::Confirm(msg, _) => {
                                 ui.horizontal(|ui| {
-                                    ui.label(&msg);
+                                    ui.label(msg.as_str());
                                     if ui.button("Yes").clicked() { action = Some(PmWindowAction::ConfirmYes); }
                                     if ui.button("No").clicked() { action = Some(PmWindowAction::CancelPrompt); }
                                 });
