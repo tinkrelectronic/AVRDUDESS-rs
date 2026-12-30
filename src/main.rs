@@ -35,6 +35,11 @@ fn main() -> eframe::Result<()> {
          Box::new(|cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::light());
             cc.egui_ctx.style_mut(|style| {
+                //Add a little spacing between all items
+                style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+                // A little extra vertical padding on all buttons app-wide
+                // (egui default is vec2(4.0, 1.0)).
+                style.spacing.button_padding = egui::vec2(4.0, 3.0);
                 style.visuals.widgets.inactive.bg_fill = egui::Color32::WHITE;
                 style.visuals.widgets.hovered.bg_fill = egui::Color32::from_gray(245);
                 style.visuals.widgets.active.bg_fill = egui::Color32::from_gray(235);

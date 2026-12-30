@@ -242,6 +242,7 @@ impl App {
                                 ui.radio_value(&mut op_idx, 0, "Write");
                                 ui.radio_value(&mut op_idx, 1, "Read");
                                 ui.radio_value(&mut op_idx, 2, "Verify");
+                                                                
                                 if op_idx != self.flash_op_idx {
                                     self.flash_op_idx = op_idx;
                                 }
@@ -250,12 +251,14 @@ impl App {
                                 if tip(go_btn, tips_on, "Only write/read/verify flash").clicked() {
                                     self.run_file_op("flash", self.flash_file.clone(), self.flash_op_idx, self.flash_fmt_idx);
                                 }
-                            });
-
-                            // Format combo.
-                            ui.horizontal(|ui| {
+                                ui.add_space(12.0);
                                 fmt_combo(ui, "flash", &mut self.flash_fmt_idx);
                             });
+
+                            /*  Format combo.
+                            ui.horizontal(|ui| {
+                                fmt_combo(ui, "flash", &mut self.flash_fmt_idx);
+                            });*/
                         });
                         self.flash_row_rect = Some(flash_resp.response.rect);
 
@@ -318,12 +321,14 @@ impl App {
                                 if tip(go_btn, tips_on, "Only write/read/verify EEPROM").clicked() {
                                     self.run_file_op("eeprom", self.eeprom_file.clone(), self.eeprom_op_idx, self.eeprom_fmt_idx);
                                 }
-                            });
-
-                            // Format combo.
-                            ui.horizontal(|ui| {
+                                ui.add_space(12.0); 
                                 fmt_combo(ui, "eeprom", &mut self.eeprom_fmt_idx);
                             });
+
+                            /*  Format combo.
+                            ui.horizontal(|ui| {
+                                fmt_combo(ui, "eeprom", &mut self.eeprom_fmt_idx);
+                            });*/
                         });
                         self.eeprom_row_rect = Some(eeprom_resp.response.rect);
 
@@ -336,8 +341,7 @@ impl App {
                                 cols[0].checkbox(&mut self.opt_force, "Force (-F)");
                                 cols[0].checkbox(&mut self.opt_disable_verify, "Disable verify (-V)");
                                 cols[0].checkbox(&mut self.opt_disable_flash_erase, "Disable flash erase (-D)");
-                                cols[0].checkbox(&mut self.opt_erase_flash_and_eeprom, "Erase flash and EEPROM (-e)");
-
+                                cols[1].checkbox(&mut self.opt_erase_flash_and_eeprom, "Erase flash and EEPROM (-e)");
                                 cols[1].checkbox(&mut self.opt_do_not_write, "Do not write (-n)");
                                 // Verbosity combo (original: cmdVerbose, 0-4).
                                 cols[1].horizontal(|ui| {
@@ -482,7 +486,8 @@ impl App {
                             });
                         });
 
-                        // Presets group.
+                        // Presets group (original Form1 groupBox1: dropdown +
+                        // Manager button only, both stretched to the column width).
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             ui.label(egui::RichText::new("Presets").strong());
@@ -505,27 +510,19 @@ impl App {
                                     }
                                 });
 
-                            // "Save as" name box (used by the Save button).
-                            ui.add(egui::TextEdit::singleline(&mut self.save_name)
-                                .hint_text("save as..."));
-
-                            ui.horizontal(|ui| {
-                                if ui.button("Save").clicked() { self.save_preset(); }
-                                if ui.button("Load").clicked() { self.load_preset(); }
-                                if ui.button("Delete").clicked() { self.delete_preset(); }
-                                if ui.button("Import...").clicked() { self.import_presets(); }
-                                if ui.button("Export...").clicked() { self.export_presets(); }
-                            });
-
-                            // Keep the save-as name in sync when the preset selection
-                            // changes (combo_row gives no callback, so compare frames).
+                            // Applying the selection immediately matches the original
+                            // cmbPresets_SelectedIndexChanged (loadPresetData).
                             if self.preset_idx != self.prev_preset_idx {
                                 self.prev_preset_idx = self.preset_idx;
-                                if let Some(idx) = self.preset_idx {
-                                    if let Some(p) = self.presets.items().get(idx) {
-                                        self.save_name = p.name.clone();
-                                    }
+                                if self.preset_idx.is_some() {
+                                    self.load_preset();
                                 }
+                            }
+
+                            // Manager button opens the preset manager dialog.
+                            if ui.button("Manager").clicked() {
+                                self.pm_selected = None;
+                                self.preset_manager_open = true;
                             }
                         });
 

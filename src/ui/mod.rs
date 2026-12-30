@@ -87,8 +87,6 @@ pub struct App {
     pub preset_idx: Option<usize>,
     /// Previous frame's `preset_idx`, used to detect selection changes.
     pub prev_preset_idx: Option<usize>,
-    /// Name being typed in the "Save as" text box.
-    pub save_name: String,
     /// Whether the fuse bits window is open.
     pub fuse_window_open: bool,
     /// Whether the options window is open.
@@ -190,7 +188,6 @@ impl Default for App {
             eeprom_fmt_idx: FILE_FORMATS.iter().position(|f| f.ext == "i").unwrap_or(0),
             preset_idx: None,
             prev_preset_idx: None,
-            save_name: String::new(),
             fuse_window_open: false,
             options_window_open: false,
             fuse_hex: std::array::from_fn(|_| "FF".to_string()),
@@ -675,6 +672,7 @@ impl eframe::App for App {
                         let mut log_view: &str = &self.log;
                         ui.add(
                             egui::TextEdit::multiline(&mut log_view)
+                                .frame(false)
                                 .id(egui::Id::new("log_text"))
                                 .font(egui::FontId::monospace(12.0))
 								.text_color(egui::Color32::WHITE)

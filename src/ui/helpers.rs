@@ -313,7 +313,7 @@ pub(super) fn fmt_label(fmt: &crate::avrdude::FileFormat) -> &'static str {
 /// (an index into `FILE_FORMATS`). The operation (Write/Read/Verify) is
 /// selected via radio buttons in the Flash/EEPROM groups instead.
 pub(super) fn fmt_combo(ui: &mut egui::Ui, id_salt: &str, fmt_idx: &mut usize) {
-    ui.label("Fmt:");
+    ui.label("Format:");
     egui::ComboBox::from_id_salt(format!("{}_fmt", id_salt))
         .selected_text(fmt_label(&FILE_FORMATS[*fmt_idx]))
         .show_ui(ui, |ui| {

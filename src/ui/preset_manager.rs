@@ -14,7 +14,7 @@
     // Preset Manager (FormPresetManager port)
     // ---------------------------------------------------------------------
 use crate::config::{PresetData, Presets};
-use super::{App, OPS, combo_row};
+use super::{App, OPS};
 use crate::avrdude::FILE_FORMATS;
 
 
@@ -237,23 +237,35 @@ impl App {
                 .open(&mut self.preset_manager_open)
                 .default_size([420.0, 420.0])
                 .show(ctx, |ui| {
-                    // Action buttons (top row).
-                    ui.horizontal(|ui| {
-                        if ui.button("Save new preset...").clicked() { action = Some(PmWindowAction::StartNew); }
-                        if ui.button("Rename").clicked() { action = Some(PmWindowAction::StartRename); }
-                        if ui.button("Overwrite").clicked() { action = Some(PmWindowAction::StartOverwrite); }
-                        if ui.button("Delete").clicked() { action = Some(PmWindowAction::StartDelete); }
-                    });
-                    ui.separator();
-
-                    // Preset selection combo (target for Rename/Overwrite).
+                    // Preset selector (target for Rename/Overwrite). Blank until a
+                    // preset is picked, like the original's SelectedIndex = -1.
                     let preset_names: Vec<String> = self.presets.items().iter()
                         .map(|p| p.name.clone()).collect();
-                    combo_row(ui, "Preset:", "pm_preset", &preset_names, &mut self.pm_selected);
+                    egui::ComboBox::from_id_salt("pm_preset")
+                        .selected_text(self.pm_selected
+                            .and_then(|i| preset_names.get(i))
+                            .cloned()
+                            .unwrap_or_default())
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            for (idx, item) in preset_names.iter().enumerate() {
+                                if ui.selectable_label(self.pm_selected == Some(idx), item).clicked() {
+                                    self.pm_selected = Some(idx);
+                                }
+                            }
+                        });
+
+                    // Rename/Overwrite on the left, Save new preset... on the right.
+                    ui.horizontal(|ui| {
+                        if ui.button("Rename").clicked() { action = Some(PmWindowAction::StartRename); }
+                        if ui.button("Overwrite").clicked() { action = Some(PmWindowAction::StartOverwrite); }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Save new preset...").clicked() { action = Some(PmWindowAction::StartNew); }
+                        });
+                    });
 
                     // Inline prompt (text input for New/Rename, or confirmation).
                     if let Some(prompt) = self.pm_prompt.clone() {
-                        ui.separator();
                         match prompt {
                             PmPrompt::NewName(mut name) | PmPrompt::Rename(_, mut name) => {
                                 ui.horizontal(|ui| {
@@ -277,32 +289,45 @@ impl App {
                         }
                     }
 
-                    ui.separator();
-                    ui.label(egui::RichText::new("Export / Import / Delete").strong());
+                    // Export/Import/Delete group box (original groupBox1): the
+                    // checklist with its buttons inside the group frame, stretched
+                    // to the full dialog width.
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.label(egui::RichText::new("Export/Import/Delete").strong());
 
-                    // Export checklist (checked names are stored in pm_checked).
-                    egui::ScrollArea::vertical()
-                        .id_salt("pm_export_scroll")
-                        .max_height(200.0)
-                        .show(ui, |ui| {
-                            for p in self.presets.items() {
-                                let mut checked = self.pm_checked.contains(p.name.as_str());
-                                if ui.checkbox(&mut checked, &p.name).changed() {
-                                    if checked {
-                                        self.pm_checked.insert(p.name.clone());
-                                    } else {
-                                        self.pm_checked.remove(&p.name);
+                        // Export checklist (checked names are stored in pm_checked).
+                        // auto_shrink([false, false]) keeps it at the full group
+                        // width instead of shrink-wrapping to the checkbox rows.
+                        egui::ScrollArea::vertical()
+                            .id_salt("pm_export_scroll")
+                            .auto_shrink([false, false])
+                            .max_height(200.0)
+                            .show(ui, |ui| {
+                                for p in self.presets.items() {
+                                    let mut checked = self.pm_checked.contains(p.name.as_str());
+                                    if ui.checkbox(&mut checked, &p.name).changed() {
+                                        if checked {
+                                            self.pm_checked.insert(p.name.clone());
+                                        } else {
+                                            self.pm_checked.remove(&p.name);
+                                        }
                                     }
                                 }
-                            }
-                        });
+                            });
 
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("Import").clicked() { action = Some(PmWindowAction::DoImport); }
-                        if ui.button("Export").clicked() { action = Some(PmWindowAction::DoExport); }
-                        if ui.button("Close").clicked() { action = Some(PmWindowAction::Close); }
+                        ui.horizontal(|ui| {
+                            if ui.button("Export").clicked() { action = Some(PmWindowAction::DoExport); }
+                            if ui.button("Import").clicked() { action = Some(PmWindowAction::DoImport); }
+                            if ui.button("Delete").clicked() { action = Some(PmWindowAction::StartDelete); }
+                        });
                     });
+
+                    // Full-width Close button at the bottom.
+                    if ui.add_sized([ui.available_width(), ui.spacing().interact_size.y],
+                            egui::Button::new("Close")).clicked() {
+                        action = Some(PmWindowAction::Close);
+                    }
                 });
 
             // Execute deferred actions.
@@ -369,33 +394,6 @@ impl App {
         preset
     }
 
-    /// Save the current settings as a preset under the name in the "Save as"
-    /// box (falling back to the selected preset's name, then "Default").
-    pub(super) fn save_preset(&mut self) {
-        let name = if !self.save_name.trim().is_empty() {
-            self.save_name.trim().to_string()
-        } else if let Some(idx) = self.preset_idx {
-            self.presets.items().get(idx).map(|p| p.name.clone())
-                .unwrap_or_else(|| "Default".to_string())
-        } else {
-            "Default".to_string()
-        };
-
-        let preset = self.current_preset_data(&name);
-
-        // Replace an existing preset with the same name, otherwise append.
-        if let Some(idx) = self.presets.items().iter().position(|p| p.name == name) {
-            self.presets.remove(idx);
-        }
-        self.presets.add(preset);
-        match self.presets.save() {
-            Ok(()) => self.log.push_str(&format!("\nSaved preset '{}'.\n", name)),
-            Err(e) => self.log.push_str(&format!("\nFailed to save presets: {}\n", e)),
-        }
-        // Re-select the saved preset.
-        self.preset_idx = self.presets.items().iter().position(|p| p.name == name);
-    }
-
     /// Apply the selected preset to the current UI state.
     pub(super) fn load_preset(&mut self) {
         let Some(idx) = self.preset_idx else {
@@ -442,48 +440,6 @@ impl App {
         self.additional_args = preset.additional.clone();
 
         self.log.push_str(&format!("\nLoaded preset '{}'.\n", preset.name));
-    }
-
-    /// Delete the selected preset from the list and disk.
-    pub(super) fn delete_preset(&mut self) {
-        let Some(idx) = self.preset_idx else {
-            self.log.push_str("\nSelect a preset first.\n");
-            return;
-        };
-        let name = self.presets.items().get(idx).map(|p| p.name.clone());
-        self.presets.remove(idx);
-        match self.presets.save() {
-            Ok(()) => {
-                self.log.push_str(&format!("\nDeleted preset '{}'.\n", name.unwrap_or_default()));
-            }
-            Err(e) => self.log.push_str(&format!("\nFailed to save presets: {}\n", e)),
-        }
-        // Keep a valid selection after removal; force the save-as name to
-        // re-sync with the new selection.
-        self.preset_idx = if self.presets.items().is_empty() { None } else { Some(0) };
-        self.prev_preset_idx = None;
-    }
-
-    /// Export all presets to a user-chosen file (FormPresetManager export).
-    pub(super) fn export_presets(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("XML files", &["xml"])
-            .set_file_name("presets.xml")
-            .save_file()
-        else {
-            return;
-        };
-
-        let mut exporter = Presets::from_file(path.clone());
-        exporter.set_items(self.presets.items().to_vec());
-        match exporter.save() {
-            Ok(()) => self.log.push_str(&format!(
-                "\nExported {} preset(s) to {}.\n",
-                self.presets.items().len(),
-                path.display()
-            )),
-            Err(e) => self.log.push_str(&format!("\nExport failed: {}\n", e)),
-        }
     }
 
     /// Import presets from a user-chosen file (FormPresetManager import).
