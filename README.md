@@ -22,13 +22,12 @@ Standalone Executable
 When you get permissions issues with using the programmer you need to add it to the udev rules so your user can access it.
 
 ## TODO
-Sort out Preset Manager better
 
 Add drag & Drop Wayland (not really sure it's worth while)
 
 Translations
 
-UI refinments
+more UI refinments
 
 
 ## Updating AVRDUDE
