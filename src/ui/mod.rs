@@ -241,8 +241,12 @@ impl Default for App {
 
         // Load avrdude version + config file (programmers/MCUs). This runs
         // avrdude and parses avrdude.conf synchronously; it is fast enough
-        // for startup, matching the original AVRDUDESS behavior.
-        app.avrdude.load();
+        // for startup, matching the original AVRDUDESS behavior. The loaded
+        // parts summary goes to the log (original: loadConfig console output).
+        let msg = app.avrdude.load();
+        if !msg.is_empty() {
+            app.log.push_str(&format!("{}\n", msg));
+        }
 
         // Preselect the first non-ignored entry in each list.
         if app.avrdude.programmers.iter().any(|p| !p.part.ignore) {
@@ -692,17 +696,26 @@ impl eframe::App for App {
                         if let Some((start, end)) = self.log_selection_backup {
                             self.restore_log_selection(ctx, start, end);
                         }
+                        let mut item_clicked = false;
                         if ui.button("Select all").clicked() {
                             self.select_all_log(ctx);
+                            item_clicked = true;
                         }
                         if ui.button("Copy").clicked() {
                             let text = self.selected_log_text(ctx)
                                 .unwrap_or_else(|| self.log.clone());
                             ctx.copy_text(text);
+                            item_clicked = true;
                         }
                         if ui.button("Clear").clicked() {
                             self.log.clear();
                             self.log_selection_backup = None;
+                            item_clicked = true;
+                        }
+                        // egui popups only close on outside clicks, so close
+                        // the menu explicitly once an item has been chosen.
+                        if item_clicked {
+                            ui.close_menu();
                         }
                     });
                 });
@@ -870,7 +883,10 @@ impl eframe::App for App {
             // and MCU lists update without a restart.
             if !self.options_window_open {
                 if self.config.data.avrdude_conf_loc != prev_conf_loc {
-                    self.avrdude.load();
+                    let msg = self.avrdude.load();
+                    if !msg.is_empty() {
+                        self.log.push_str(&format!("{}\n", msg));
+                    }
                 }
                 if self.config.data.avr_size_loc != prev_avr_size_loc
                     || self.config.data.hidden_mcus != prev_hidden_mcus {

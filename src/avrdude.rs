@@ -670,12 +670,14 @@ impl Avrdude {
         full
     }
 
-    /// Load everything: version + config file.
-    pub fn load(&mut self) {
+    /// Load everything: version + config file. Returns a status message for
+    /// the log (original: Avrdude.loadConfig writes the loaded-parts summary
+    /// to the console). Empty string = nothing to report.
+    pub fn load(&mut self) -> String {
         self.get_version();
         self.programmers.clear();
         self.mcus.clear();
-        self.load_config();
+        let msg = self.load_config();
         // Resolving a programmer's description walks the parent chain, so
         // parent indices must exist before sorting by desc. Sorting moves
         // parts around, so they are re-resolved against the final order
@@ -702,6 +704,7 @@ impl Avrdude {
         // overflows the stack in the recursive accessors (desc/flash/eeprom/
         // signature/memory_types).
         Self::resolve_parent_indices(&mut self.mcus);
+        msg
     }
 
     /// Rebuild every part's `parent_idx` from its stored `parent_id`, using
@@ -958,14 +961,12 @@ impl Avrdude {
         mapped.iter().zip(values).map(|(t, v)| (*t, v)).collect()
     }
 
-    /// Parse avrdude.conf and populate programmers/MCUs.
-    fn load_config(&mut self) {
+    /// Parse avrdude.conf and populate programmers/MCUs. Returns a status
+    /// message for the log (original: Avrdude.loadConfig console output).
+    fn load_config(&mut self) -> String {
         let conf_path = match self.find_conf() {
             Some(p) => p,
-            None => {
-                eprintln!("avrdude.conf not found");
-                return;
-            }
+            None => return "avrdude.conf is missing!".to_string(),
         };
 
         match parse_conf(&conf_path) {
@@ -975,9 +976,32 @@ impl Avrdude {
             }
             Err(e) => {
                 eprintln!("Failed to parse {}: {}", conf_path, e);
+                return format!("Unable to read {}: {}", base_name(&conf_path), e);
             }
         }
+
+        if self.programmers.is_empty() && self.mcus.is_empty() {
+            return format!(
+                "Nothing was found in config file {}",
+                base_name(&conf_path)
+            );
+        }
+
+        // Counts of non-deprecated parts, like the original's
+        // FindAll(x => !x.ignore) (user-hidden parts are still counted).
+        let progs = self.programmers.iter().filter(|p| !p.part.ignore).count();
+        let mcus = self.mcus.iter().filter(|m| !m.part.ignore).count();
+        format!("Loaded {} programmers and {} MCUs", progs, mcus)
     }
+}
+
+/// Base name of a path for log messages (the original logs just the file
+/// name, e.g. "avrdude.conf").
+fn base_name(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string())
 }
 
 /// Parse an avrdude.conf file, returning programmers and MCUs.
