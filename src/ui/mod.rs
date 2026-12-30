@@ -149,6 +149,9 @@ pub struct App {
     /// collapses the range on a right-click press, so the context menu can
     /// restore it (see [`App::log_selection_backup`]).
     pub log_selection_backup: Option<(usize, usize)>,
+    /// Last window title sent to the viewport, so the title command is only
+    /// re-sent when it actually changes (see [`App::refresh_window_title`]).
+    last_title: Option<String>,
 }
 
 /// Result of the background update check (original: UpdateCheckState events).
@@ -216,6 +219,7 @@ impl Default for App {
             update_window_open: false,
             update_data: None,
             log_selection_backup: None,
+            last_title: None,
         };
 
         // Load saved configuration and presets (fall back to defaults).
@@ -529,10 +533,36 @@ impl App {
             }
         }
     }
+
+    /// Keep the window title in sync with the avrdude version (original:
+    /// setWindowTitle(), re-run whenever avrdude is reloaded). Shows UNKNOWN
+    /// until/unless the version could be read. The viewport command is only
+    /// sent when the title actually changes, not every frame.
+    fn refresh_window_title(&mut self, ctx: &egui::Context) {
+        let avrdude_version = if self.avrdude.version.is_empty() {
+            "UNKNOWN"
+        } else {
+            &self.avrdude.version
+        };
+        let title = format!(
+            "AVRDUDESS Unofficial Port {}.{} (avrdude version {})",
+            app_version().0, app_version().1, avrdude_version
+        );
+        if self.last_title.as_deref() != Some(title.as_str()) {
+            self.last_title = Some(title.clone());
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
+    }
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Keep the window title in sync with the avrdude version (original:
+        // setWindowTitle()). The version is fetched synchronously at startup
+        // and whenever Options re-runs avrdude.load(), so this picks up any
+        // change on the next frame.
+        self.refresh_window_title(ctx);
+
         // Drain any events from a background avrdude process. Every event
         // (streamed output or completion) requests a repaint so the log and
         // status update immediately without waiting for the next input.

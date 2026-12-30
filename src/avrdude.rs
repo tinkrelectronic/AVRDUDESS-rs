@@ -654,14 +654,17 @@ impl Avrdude {
     }
 
     /// Build the argument vector, prepending `-C <conf>` when a config file
-    /// is set or found.
+    /// is set or found. `-C` is only added when there are actual arguments:
+    /// the version check runs avrdude with no args (original Avrdude.cs does
+    /// the same), and with `-C` avrdude 7.x errors out ("no programmer has
+    /// been specified") before printing its version banner.
     fn build_args(&self, args: &str) -> Vec<String> {
         let mut full: Vec<String> = Vec::new();
-        if let Some(conf) = self.find_conf() {
-            full.push("-C".to_string());
-            full.push(conf);
-        }
         if !args.trim().is_empty() {
+            if let Some(conf) = self.find_conf() {
+                full.push("-C".to_string());
+                full.push(conf);
+            }
             full.extend(split_args(args));
         }
         full

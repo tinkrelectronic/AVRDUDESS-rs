@@ -26,6 +26,10 @@ Sort out Preset Manager better
 
 Add drag & Drop Wayland (not really sure it's worth while)
 
+Translations
+
+UI refinments
+
 
 ## Updating AVRDUDE
 
@@ -33,11 +37,10 @@ The latest AVRDUDE can be downloaded from [https://github.com/avrdudes/avrdude/r
 
 ## Building
 
-Rustup (setup for targets)
 
-cargo build --release (linux)
+cargo build --release (linux,windows,mac)
 
-cargo build --release --target x86_64-pc-windows-gnu (windows)
+cargo build --release 
 
 In theory it should work on Windows and Mac too - if compiled to those tagets, however I'm Linux only.
 
