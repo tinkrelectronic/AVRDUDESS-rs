@@ -224,8 +224,11 @@ impl Default for App {
         let _ = app.presets.load();
 
         // Preselect the first preset (the "Default" one is bumped to the top).
+        // Mark it as already seen so launch does not load it; a preset is only
+        // applied when the selection changes.
         if !app.presets.items().is_empty() {
             app.preset_idx = Some(0);
+            app.prev_preset_idx = Some(0);
         }
 
         // Apply the saved avrdude binary location.

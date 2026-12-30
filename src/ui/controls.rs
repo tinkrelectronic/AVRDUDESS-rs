@@ -17,11 +17,18 @@ impl App {
     pub(super) fn render_controls_panel(&mut self, ctx: &egui::Context) {
         let tips_on = self.config.data.tool_tips;
         let task_active = self.avrdude.is_running();
-
+       /*  egui::Window::new("Debug").show(ctx, |ui| {
+    ctx.inspection_ui(ui);
+    ctx.set_debug_on_hover(true);
+});*/
         egui::TopBottomPanel::top("controls_panel").show(ctx, |ui| {
+
+            /*let avail = ui.available_width();
+            let left_w = (avail * 0.60).max(200.0);
+            let right_w = (avail - left_w - 8.0).max(140.0);*/
             let avail = ui.available_width();
-            let left_w = (avail * 0.65).max(240.0);
-            let right_w = (avail - left_w - 8.0).max(140.0);
+            let right_w = 235.0; 
+            let left_w = (avail - right_w - 8.0).max(200.0);
 
             // Allocate the two columns side-by-side, top-aligned so the panels
             // line up evenly (AVRDUDESS 2.5 style).
@@ -255,10 +262,6 @@ impl App {
                                 fmt_combo(ui, "flash", &mut self.flash_fmt_idx);
                             });
 
-                            /*  Format combo.
-                            ui.horizontal(|ui| {
-                                fmt_combo(ui, "flash", &mut self.flash_fmt_idx);
-                            });*/
                         });
                         self.flash_row_rect = Some(flash_resp.response.rect);
 
@@ -325,10 +328,6 @@ impl App {
                                 fmt_combo(ui, "eeprom", &mut self.eeprom_fmt_idx);
                             });
 
-                            /*  Format combo.
-                            ui.horizontal(|ui| {
-                                fmt_combo(ui, "eeprom", &mut self.eeprom_fmt_idx);
-                            });*/
                         });
                         self.eeprom_row_rect = Some(eeprom_resp.response.rect);
 
@@ -342,6 +341,7 @@ impl App {
                                 cols[0].checkbox(&mut self.opt_disable_verify, "Disable verify (-V)");
                                 cols[0].checkbox(&mut self.opt_disable_flash_erase, "Disable flash erase (-D)");
                                 cols[1].checkbox(&mut self.opt_erase_flash_and_eeprom, "Erase flash and EEPROM (-e)");
+
                                 cols[1].checkbox(&mut self.opt_do_not_write, "Do not write (-n)");
                                 // Verbosity combo (original: cmdVerbose, 0-4).
                                 cols[1].horizontal(|ui| {
@@ -378,7 +378,7 @@ impl App {
                                 );
                             }
 
-                            let stop_btn = ui.add_enabled(task_active, egui::Button::new("Stop"));
+                            let stop_btn = ui.add_enabled(task_active, egui::Button::new("Stop") .min_size(egui::vec2(60.0, 0.0)),);
                             if stop_btn.clicked() {
                                 self.avrdude.stop_process();
                             }
@@ -386,9 +386,12 @@ impl App {
                             if ui.button("Options").clicked() {
                                 self.options_window_open = true;
                             }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("About").clicked() {
-                                self.about_window_open = true;
+                            self.about_window_open = true;
                             }
+                               
+                            });
                         });
                     });
                 let _left_resp = left_resp;
@@ -624,10 +627,20 @@ impl App {
                             });
 
                             // Full-width Bit... button at the bottom of the panel.
-                            if ui.add_sized([ui.available_width(), ui.spacing().interact_size.y],
-                                    egui::Button::new("Bit Selector")).clicked() {
+                            ui.vertical_centered(|ui| {
+                            if ui
+                                .add_sized(
+                                    [ui.available_width() *0.75, ui.spacing().interact_size.y],
+                                    egui::Button::new("Bit Selector"),
+                                )
+                                .clicked() 
+                                {
+
                                 self.fuse_window_open = true;
-                            }
+
+                                }
+                            
+                            });
                         });
 
                         // Additional command line args group.
