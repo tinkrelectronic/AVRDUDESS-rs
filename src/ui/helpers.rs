@@ -44,12 +44,33 @@ pub(super) fn tip(resp: egui::Response, on: bool, text: &str) -> egui::Response 
     if on { resp.on_hover_text(text) } else { resp }
 }
 
-/// Parse a fuse/lock hex value ("FF", "0x2F", ...) into an 8-bit number.
+/// Parse a fuse/lock hex value ("FF", "0x2F", "0X2f", ...) into an 8-bit number.
 /// Unparseable values become 0xFF (all bits unprogrammed), matching the
-/// C# original's fallback.
+/// C# original's fallback. A leading 0x prefix is stripped case-insensitively,
+/// like the original's ToLower().Replace("0x", "").
 pub(super) fn parse_fuse_hex(hex_value: &str) -> u8 {
-    let hex = hex_value.trim().strip_prefix("0x").unwrap_or(hex_value.trim());
+    let trimmed = hex_value.trim();
+    let hex = if trimmed.len() >= 2 && trimmed[..2].eq_ignore_ascii_case("0x") {
+        &trimmed[2..]
+    } else {
+        trimmed
+    };
     u8::from_str_radix(hex, 16).unwrap_or(0xFF)
+}
+
+/// Ensure a fuse/lock value carries the 0x prefix for display in the main
+/// window's text boxes (original: txtLFuse etc. show "0x2F"). Empty values
+/// become "0xFF", matching the original's unparseable-value fallback.
+pub(super) fn with_hex_prefix(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return "0xFF".to_string();
+    }
+    if trimmed.len() >= 2 && trimmed[..2].eq_ignore_ascii_case("0x") {
+        trimmed.to_string()
+    } else {
+        format!("0x{}", trimmed)
+    }
 }
 
 /// Render a labeled single-line text field with a "Browse..." button that

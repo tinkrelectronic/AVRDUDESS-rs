@@ -441,12 +441,13 @@ impl App {
                     return;
                 }
                 for (i, (_, v)) in values.into_iter().enumerate() {
-                    // avrdude prints e.g. "0x2f"; normalize to 2-digit hex.
+                    // avrdude prints e.g. "0x2f"; normalize to "0x" + 2 uppercase
+                    // digits (original: Form1.Avrdude_OnReadFuseLock).
                     let hex = v.trim().strip_prefix("0x").unwrap_or(v.trim()).to_uppercase();
                     self.fuse_hex[i] = if u8::from_str_radix(&hex, 16).is_ok() {
-                        hex
+                        format!("0x{}", hex)
                     } else {
-                        "FF".to_string()
+                        "0xFF".to_string()
                     };
                 }
                 self.log.push_str("\nRead fuse/lock values.\n");

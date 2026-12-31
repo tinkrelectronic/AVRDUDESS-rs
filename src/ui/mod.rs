@@ -35,6 +35,59 @@ pub(super) const OPS: &[(&str, &str)] = &[
     ("Verify", FILEOP_VERIFY),
 ];
 
+//lock bit row check
+fn lock_bit_row(ui: &mut egui::Ui, bit_names: &[String; 8], value: &mut u8) {
+    ui.horizontal(|ui| {
+        for j in 0..8usize {
+            let bit_pos = 7 - j;
+            let name = &bit_names[bit_pos];
+            ui.vertical(|col| {
+                col.set_width(64.0);
+                col.label(name);
+                // Checked = 0 (lock enabled / programmed), Unchecked = 1 (unlocked / unprogrammed).
+                let mut locked = ((*value >> bit_pos) & 1) == 0;
+                if col
+                    .add_enabled(!name.is_empty(), egui::Checkbox::without_text(&mut locked))
+                    .changed()
+                {
+                    if locked {
+                        *value &= !(1 << bit_pos); // set bit to 0
+                    } else {
+                        *value |= 1 << bit_pos; // set bit to 1
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Render one fuse/lock byte as a horizontal row of 8 bit buttons, matching the
+/// original FormFuseSelector layout: bit 7 leftmost down to bit 0 rightmost,
+/// each button showing "1"/"0" with its bit name above it. A bit whose name is
+/// empty is disabled (original: `Enabled = (bitNames.lfd[i] != "")`). Toggling a
+/// button flips the corresponding bit of `value` in place.
+fn fuse_bit_row(ui: &mut egui::Ui, bit_names: &[String; 8], value: &mut u8) {
+    ui.horizontal(|ui| {
+        for j in 0..8usize {
+            let bit_pos = 7 - j;
+            let name = &bit_names[bit_pos];
+            ui.vertical(|col| {
+                col.set_width(68.0);
+                // Bit name above the button (left-aligned with the button below).
+                col.label(name);
+                let bit_set = (*value >> bit_pos) & 1 == 1;
+                if col
+                    .add_enabled(!name.is_empty(), egui::Button::new(if bit_set { "1" } else { "0" }))
+                    .clicked()
+                {
+                    *value ^= 1 << bit_pos;
+                }
+            });
+        }
+    });
+}
+
+
 /// Format a memory size for display in the MCU group: whole multiples of
 /// 1024 show as plain KB (e.g. "8 KB"), other sizes >= 1024 with one decimal
 /// (e.g. "1.5 KB"), and anything smaller as plain bytes (e.g. "512 B").
@@ -94,6 +147,10 @@ pub struct App {
     /// Current fuse/lock values as hex strings ("FF", "2F", ...), in the
     /// order lfuse, hfuse, efuse, lock.
     pub fuse_hex: [String; 4],
+    /// Fuse/lock values snapshotted when the fuse window opens; the window
+    /// edits this copy so Cancel can discard changes (original: FormFuseSelector
+    /// returns null on cancel and only OK applies the edited values).
+    pub fuse_snapshot: [String; 4],
     /// Whether the preset manager window is open.
     pub preset_manager_open: bool,
     /// Preset selected in the manager's combo (index into `presets.items()`).
@@ -190,7 +247,8 @@ impl Default for App {
             prev_preset_idx: None,
             fuse_window_open: false,
             options_window_open: false,
-            fuse_hex: std::array::from_fn(|_| "FF".to_string()),
+            fuse_hex: std::array::from_fn(|_| "0xFF".to_string()),
+            fuse_snapshot: std::array::from_fn(|_| "0xFF".to_string()),
             preset_manager_open: false,
             pm_selected: None,
             pm_checked: std::collections::HashSet::new(),
@@ -320,24 +378,14 @@ impl Default for App {
             app.opt_set_fuses = ps.set_fuses;
             app.opt_set_lock = ps.set_lock;
 
+            // Normalize stored values to the display form ("0x2F"); empty or
+            // legacy prefix-less entries become "0xFF" (original fallback).
             app.fuse_hex = [
-                ps.lfuse.clone(),
-                ps.hfuse.clone(),
-                ps.efuse.clone(),
-                ps.lock_bits.clone(),
+                with_hex_prefix(&ps.lfuse),
+                with_hex_prefix(&ps.hfuse),
+                with_hex_prefix(&ps.efuse),
+                with_hex_prefix(&ps.lock_bits),
             ];
-            if ps.lfuse.is_empty() {
-                app.fuse_hex[0] = "FF".to_string();
-            }
-            if ps.hfuse.is_empty() {
-                app.fuse_hex[1] = "FF".to_string();
-            }
-            if ps.efuse.is_empty() {
-                app.fuse_hex[2] = "FF".to_string();
-            }
-            if ps.lock_bits.is_empty() {
-                app.fuse_hex[3] = "FF".to_string();
-            }
 
             app.additional_args = ps.additional.clone();
         }
@@ -605,10 +653,6 @@ impl eframe::App for App {
         self.start_update_check();
         self.poll_update_check();
 
-        // Tool tips are globally enabled/disabled by the Options checkbox
-        // (original: ToolTips.Active = Config.Prop.toolTips).
-        let tips_on = self.config.data.tool_tips;
-
         // While an avrdude task is running, conflicting action buttons are
         // disabled and Stop becomes available (original: btnStop enables on
         // runAsync, main action buttons disable while busy).
@@ -721,96 +765,105 @@ impl eframe::App for App {
                 });
         });
 
-        // Fuse bits window (FormFuseSelector port). The window holds a
-        // mutable borrow of `fuse_window_open`, so button actions are
-        // deferred until after it is shown.
+        // Fuse bits window (FormFuseSelector port). Layout matches the original:
+        // a "Lock Bits" group on top, a "Fuse Bits" group below it, each byte laid out as
+        // a horizontal row of 8 bit buttons (bit 7 leftmost) with the bit name above each
+        // button and a live hex readout on the right. Edits go into `fuse_snapshot`;
+        // OK commits them to `fuse_hex`, Cancel discards them (original: editFuseAndLocks).
         if self.fuse_window_open {
             let sig = self.selected_mcu_signature();
             let names = fuses_list().bit_names(&sig);
+            let supported = fuses_list().is_supported(&sig);
+            // Deferred button action, applied after the window is shown (the
+            // window holds a mutable borrow of `fuse_window_open`).
             let mut action: Option<&'static str> = None;
+            // MCU description for the caption (original: mcu.desc in the title).
+            let desc = self.visible_mcus()
+                .get(self.mcu_idx.unwrap_or(0))
+                .map(|m| m.part.desc.clone())
+                .unwrap_or_default();
 
-            egui::Window::new("Fuse Bits")
+            egui::Window::new(format!("Fuse & lock bits: {} ({})", desc, sig.to_uppercase()))
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .open(&mut self.fuse_window_open)
-                .auto_sized()
+                .fixed_size([665.0, 332.0])
                 .resizable(false)
                 .show(ctx, |ui| {
-                    // Four columns: Low / High / Ext / Lock side by side.
-                    ui.horizontal_top(|ui| {
-                        let groups = [
-                            ("Low", &names.lfd, 0usize),
-                            ("High", &names.hfd, 1),
-                            ("Ext", &names.efd, 2),
-                            ("Lock", &names.lbd, 3),
+                    // Lock bits group (original: groupBox1, on top).
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_min_width(560.0);
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(egui::RichText::new("Lock Bits").strong());
+                                let mut lock_val = parse_fuse_hex(&self.fuse_snapshot[3]);
+                                lock_bit_row(ui, &names.lbd, &mut lock_val);
+                                self.fuse_snapshot[3] = with_hex_prefix(&format!("{:02X}", lock_val));
+                            });
+                            // Right-side readout: header above the live value.
+                            ui.add_space(48.0);
+                            ui.vertical(|ui| {
+                                ui.set_min_width(70.0);
+                                ui.label("LOCK BITS");
+                                ui.label(format!("0x{:02X}", parse_fuse_hex(&self.fuse_snapshot[3])));
+                            });
+                        });
+                    });
+
+                    ui.add_space(6.0);
+
+                    // Fuse bits group (original: grpFuses): LFuse / HFuse / EFuse rows.
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_min_width(560.0);
+                        ui.label(egui::RichText::new("Fuse Bits").strong());
+                        let fuse_rows = [
+                            ("LFUSE", &names.lfd, 0usize),
+                            ("HFUSE", &names.hfd, 1),
+                            ("EFUSE", &names.efd, 2),
                         ];
-                        for (label, bit_names, idx) in groups {
-                            ui.vertical(|col| {
-                                col.set_width(115.0);
-
-                                // Column header.
-                                col.horizontal(|ui| {
-                                    ui.add_space(2.0);
-                                    ui.label(egui::RichText::new(label).strong());
+                        for (header, bit_names, idx) in fuse_rows {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new(header).strong());
+                                    let mut val = parse_fuse_hex(&self.fuse_snapshot[idx]);
+                                    fuse_bit_row(ui, bit_names, &mut val);
+                                    self.fuse_snapshot[idx] = with_hex_prefix(&format!("{:02X}", val));
                                 });
-
-                                // Bit rows: Bit 7 (top) down to Bit 0 (bottom).
-                                // Checked = programmed (bit value 0), unchecked =
-                                // unprogrammed (bit value 1).
-                                for j in 0..8 {
-                                    let bit_pos = 7 - j;
-                                    let name = if bit_names[bit_pos].is_empty() || bit_names[bit_pos] == "?" {
-                                        format!("Bit {}", bit_pos)
-                                    } else {
-                                        bit_names[bit_pos].clone()
-                                    };
-
-                                    let mut value = parse_fuse_hex(&self.fuse_hex[idx]);
-                                    let mut checked = (value >> bit_pos) & 1 == 0;
-                                    if col.checkbox(&mut checked, name).clicked() {
-                                        value = if checked {
-                                            value & !(1 << bit_pos)
-                                        } else {
-                                            value | (1 << bit_pos)
-                                        };
-                                        self.fuse_hex[idx] = format!("{:02X}", value);
-                                    }
-                                }
-
-                                col.add_space(4.0);
-
-                                // Compact hex input, bi-directionally synced with
-                                // the checkboxes above.
-                                let tip_text = format!("{} fuse value", label);
-                                let mut hex_text = self.fuse_hex[idx].clone();
-                                if tip(
-                                    col.add(egui::TextEdit::singleline(&mut hex_text)
-                                        .desired_width(48.0)),
-                                    tips_on,
-                                    &tip_text,
-                                ).changed() {
-                                    self.fuse_hex[idx] = hex_text;
-                                }
+                                ui.add_space(16.0);
+                                ui.vertical(|ui| {
+                                    ui.set_min_width(70.0);
+                                    ui.label(header);
+                                    ui.label(format!("0x{:02X}", parse_fuse_hex(&self.fuse_snapshot[idx])));
+                                });
                             });
                         }
                     });
 
                     ui.add_space(6.0);
 
-                    // Bottom action row: Read / Write / Close.
+                    // Bottom row: unsupported-MCU warning (original: lblCarefulNow)
+                    // and OK / Cancel buttons.
                     ui.horizontal(|ui| {
-                        let read_btn = ui.add_enabled(!task_active, egui::Button::new("Read"));
-                        if tip(read_btn, tips_on, "Read fuses now").clicked() { action = Some("read"); }
-                        let write_btn = ui.add_enabled(!task_active, egui::Button::new("Write"));
-                        if tip(write_btn, tips_on, "Write fuses now").clicked() { action = Some("write"); }
-                        ui.add_space(280.0);
-                        if ui.button("Close").clicked() { action = Some("close"); }
+                        if !supported {
+                            // Original: lblCarefulNow, bold red 12pt.
+                            ui.label(egui::RichText::new("Warning: Unsupported MCU")
+                                .color(egui::Color32::RED).strong());
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Cancel").clicked() { action = Some("cancel"); }
+                            if ui.button("OK").clicked() { action = Some("ok"); }
+                        });
                     });
                 });
 
             match action {
-                Some("read") => self.read_fuses(),
-                Some("write") => self.write_fuses(),
-                Some("close") => self.fuse_window_open = false,
+                // OK applies the edited snapshot (original: btnFuseSelector_Click
+                // writes the returned values back into the fuse text boxes).
+                Some("ok") => {
+                    self.fuse_hex = self.fuse_snapshot.clone();
+                    self.fuse_window_open = false;
+                }
+                // Cancel discards the edits.
+                Some("cancel") => self.fuse_window_open = false,
                 _ => {}
             }
         }

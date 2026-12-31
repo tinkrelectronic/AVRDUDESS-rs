@@ -383,12 +383,12 @@ impl App {
                                 self.avrdude.stop_process();
                             }
 
-                            if ui.button("Options").clicked() {
-                                self.options_window_open = true;
-                            }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("About").clicked() {
                             self.about_window_open = true;
+                            }
+                            if ui.button("Options").clicked() {
+                                self.options_window_open = true;
                             }
                                
                             });
@@ -523,10 +523,16 @@ impl App {
                             }
 
                             // Manager button opens the preset manager dialog.
-                            if ui.button("Manager").clicked() {
-                                self.pm_selected = None;
-                                self.preset_manager_open = true;
+                            ui.vertical_centered(|ui| {
+                            let btn_width = ui.available_width() * 0.75;
+                             if ui
+                            .add_sized([btn_width, 24.0], egui::Button::new("Preset Manager"))
+                            .clicked()
+                            {
+                            self.pm_selected = None;
+                            self.preset_manager_open = true;
                             }
+                            });
                         });
 
                         // Fuses & lock bits group: L/H/E/LB rows stacked on the left
@@ -633,11 +639,13 @@ impl App {
                                     [ui.available_width() *0.75, ui.spacing().interact_size.y],
                                     egui::Button::new("Bit Selector"),
                                 )
-                                .clicked() 
+                                .clicked()
                                 {
-
+                                // Snapshot the current values so Cancel can discard
+                                // edits (original: FormFuseSelector returns null on
+                                // cancel; only OK applies the edited values).
+                                self.fuse_snapshot = self.fuse_hex.clone();
                                 self.fuse_window_open = true;
-
                                 }
                             
                             });
