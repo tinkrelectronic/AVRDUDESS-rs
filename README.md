@@ -21,10 +21,9 @@ Standalone Executable
 ## Linux Notes
 
 When you get permissions issues with using the programmer you need to add it to the udev rules so your user can access it.
+Wayland Drag & Drop not working (Winit Bug) Launch in Xwayland if this is important to you.
 
 ## TODO
-
-Add drag & Drop Wayland (not really sure it's worth while)
 
 Translations
 

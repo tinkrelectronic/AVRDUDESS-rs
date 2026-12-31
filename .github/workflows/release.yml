@@ -57,14 +57,19 @@ jobs:
       - name: Package (Unix)
         if: runner.os != 'Windows'
         run: |
-          cd target/${{ matrix.target }}/release
-          tar -czf ../../../${{ matrix.asset_name }} ${{ matrix.bin_name }}
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/${{ matrix.bin_name }} dist/
+          cp README.md License.txt examples/presets.xml dist/
+          tar -czf ${{ matrix.asset_name }} -C dist .
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Compress-Archive -Path target/${{ matrix.target }}/release/${{ matrix.bin_name }} -DestinationPath ${{ matrix.asset_name }}
+          New-Item -ItemType Directory -Force -Path dist
+          Copy-Item target/${{ matrix.target }}/release/${{ matrix.bin_name }} dist/
+          Copy-Item README.md, License.txt, examples/presets.xml dist/
+          Compress-Archive -Path dist/* -DestinationPath ${{ matrix.asset_name }}
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
