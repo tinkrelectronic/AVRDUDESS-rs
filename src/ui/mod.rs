@@ -24,7 +24,7 @@ pub use preset_manager::PmPrompt;
 use crate::avrdude::{
     Avrdude, FuseLockType, ProcessEvent, TaskKind, list_ports, FILE_FORMATS,
 };
-use crate::config::{Config, Presets, FILEOP_READ, FILEOP_VERIFY, FILEOP_WRITE};
+use crate::config::{Config, ConfigData, Presets, FILEOP_READ, FILEOP_VERIFY, FILEOP_WRITE};
 use crate::fuses::fuses_list;
 use crate::update::{UpdateData, app_version, check_for_update};
 
@@ -144,6 +144,10 @@ pub struct App {
     pub fuse_window_open: bool,
     /// Whether the options window is open.
     pub options_window_open: bool,
+    /// State snapshotted when the options window opens; Cancel restores it so
+    /// uncommitted edits (and the selected programmer/MCU) are discarded
+    /// (original: FormOptions is modal - only OK applies changes).
+    pub options_snapshot: Option<OptionsSnapshot>,
     /// Current fuse/lock values as hex strings ("FF", "2F", ...), in the
     /// order lfuse, hfuse, efuse, lock.
     pub fuse_hex: [String; 4],
@@ -209,6 +213,17 @@ pub struct App {
     last_title: Option<String>,
 }
 
+/// State snapshotted when the options window opens, so Cancel can discard
+/// uncommitted edits (original: FormOptions is modal - only OK applies them).
+pub struct OptionsSnapshot {
+    /// Config data as it was when the window opened.
+    pub data: ConfigData,
+    /// Selected programmer index into the filtered list at that time.
+    pub programmer_idx: Option<usize>,
+    /// Selected MCU index into the filtered list at that time.
+    pub mcu_idx: Option<usize>,
+}
+
 /// Result of the background update check (original: UpdateCheckState events).
 pub enum UpdateResult {
     /// The fetch is starting (original logs "Checking for updates...").
@@ -247,6 +262,7 @@ impl Default for App {
             prev_preset_idx: None,
             fuse_window_open: false,
             options_window_open: false,
+            options_snapshot: None,
             fuse_hex: std::array::from_fn(|_| "0xFF".to_string()),
             fuse_snapshot: std::array::from_fn(|_| "0xFF".to_string()),
             preset_manager_open: false,
@@ -868,15 +884,15 @@ impl eframe::App for App {
             }
         }
 
-        // Options window (FormOptions port). Changes apply live; the window
-        // holds a mutable borrow of `options_window_open`, so only fields
-        // disjoint from it are touched inside the closure.
+        // Options window (FormOptions port). Edits apply live to config.data,
+        // but OK/Cancel decide whether they stick: Cancel restores the snapshot
+        // taken when the window opened (original: FormOptions is modal - only
+        // OK applies changes). The window holds a mutable borrow of
+        // `options_window_open`, so button actions are deferred via `action`
+        // and applied after `.show()`.
         if self.options_window_open {
-            // Remember the avr-size location, hidden MCU list and avrdude.conf
-            // location so closing the window can tell what needs refreshing.
-            let prev_avr_size_loc = self.config.data.avr_size_loc.clone();
-            let prev_hidden_mcus = self.config.data.hidden_mcus.clone();
-            let prev_conf_loc = self.config.data.avrdude_conf_loc.clone();
+            // Deferred button action, applied after the window is shown.
+            let mut action: Option<&'static str> = None;
 
             egui::Window::new("Options")
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -919,31 +935,63 @@ impl eframe::App for App {
                             &mut self.config.data.hidden_mcus,
                         );
                     });
+
+                    // Bottom row: OK / Cancel buttons (original: btnOK/btnCancel,
+                    // right-aligned; OK is the accept button, Cancel the cancel).
+                    ui.add_space(4.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Cancel").clicked() { action = Some("cancel"); }
+                        if ui.button("OK").clicked() { action = Some("ok"); }
+                    });
                 });
 
-            // Keep the avrdude binary in sync with the location field.
-            let loc = self.config.data.avrdude_loc.trim().to_string();
-            self.avrdude.binary = if loc.is_empty() { "avrdude".to_string() } else { loc };
+            match action {
+                // OK applies the edits (original: btnOptions_Click on
+                // DialogResult.OK). A changed avrdude or avrdude.conf location
+                // re-runs avrdude so the programmer/MCU lists update; a changed
+                // avr-size location or hidden MCU list refreshes the usage bars.
+                Some("ok") => {
+                    self.options_window_open = false;
+                    if let Some(snap) = self.options_snapshot.take() {
+                        // Keep the avrdude binary and conf location in sync with
+                        // the fields, so new runs pass `-C <conf>` and find_conf()
+                        // honors it.
+                        let loc = self.config.data.avrdude_loc.trim().to_string();
+                        self.avrdude.binary = if loc.is_empty() { "avrdude".to_string() } else { loc };
+                        self.avrdude.conf_loc = self.config.data.avrdude_conf_loc.trim().to_string();
 
-            // Keep the avrdude.conf location in sync with its field, so new
-            // avrdude runs pass `-C <conf>` and find_conf() honors it.
-            self.avrdude.conf_loc = self.config.data.avrdude_conf_loc.trim().to_string();
+                        if self.config.data.avrdude_loc != snap.data.avrdude_loc
+                            || self.config.data.avrdude_conf_loc != snap.data.avrdude_conf_loc
+                        {
+                            let msg = self.avrdude.load();
 
-            // If the window closed and something relevant changed (avr-size
-            // location, hidden MCU list or the avrdude.conf path), refresh the
-            // memory usage bars silently — the original passes onlyRedraw=true
-            // here. A changed conf path also re-parses it so the programmer
-            // and MCU lists update without a restart.
-            if !self.options_window_open {
-                if self.config.data.avrdude_conf_loc != prev_conf_loc {
-                    let msg = self.avrdude.load();
-                    if !msg.is_empty() {
-                        self.log.push_str(&format!("{}\n", msg));
+                            if !msg.is_empty() {
+                                self.log.push_str(&format!("{}\n", msg));
+                            }
+                        }
+                        if self.config.data.avr_size_loc != snap.data.avr_size_loc
+                            || self.config.data.hidden_mcus != snap.data.hidden_mcus {
+                            self.update_file_sizes(false);
+                        }
                     }
                 }
-                if self.config.data.avr_size_loc != prev_avr_size_loc
-                    || self.config.data.hidden_mcus != prev_hidden_mcus {
-                    self.update_file_sizes(false);
+                // Cancel button, or the window was closed via its X (egui sets
+                // options_window_open = false during .show()): discard the
+                // edits and restore the snapshot. While the window is still
+                // open with no button clicked, leave it alone.
+                _ => {
+                    if matches!(action, Some("cancel")) || !self.options_window_open {
+                        if let Some(snap) = self.options_snapshot.take() {
+                            self.config.data = snap.data;
+                            self.programmer_idx = snap.programmer_idx;
+                            self.mcu_idx = snap.mcu_idx;
+                            // Undo the live sync of the avrdude binary/conf location.
+                            let loc = self.config.data.avrdude_loc.trim().to_string();
+                            self.avrdude.binary = if loc.is_empty() { "avrdude".to_string() } else { loc };
+                            self.avrdude.conf_loc = self.config.data.avrdude_conf_loc.trim().to_string();
+                        }
+                        self.options_window_open = false;
+                    }
                 }
             }
         }

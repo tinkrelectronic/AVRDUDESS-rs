@@ -388,6 +388,14 @@ impl App {
                             self.about_window_open = true;
                             }
                             if ui.button("Options").clicked() {
+                                // Snapshot the current state so Cancel can discard
+                                // edits (original: FormOptions is modal; only OK
+                                // applies changes).
+                                self.options_snapshot = Some(OptionsSnapshot {
+                                    data: self.config.data.clone(),
+                                    programmer_idx: self.programmer_idx,
+                                    mcu_idx: self.mcu_idx,
+                                });
                                 self.options_window_open = true;
                             }
                                

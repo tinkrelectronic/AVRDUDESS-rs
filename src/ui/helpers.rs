@@ -76,22 +76,33 @@ pub(super) fn with_hex_prefix(value: &str) -> String {
 /// Render a labeled single-line text field with a "Browse..." button that
 /// picks a file and stores its path in `target`.
 pub(super) fn location_row(ui: &mut egui::Ui, label: &str, target: &mut String) {
-    // Fixed 470 px row: 95 px label, then a right-to-left section holding the
-    // Browse button (flush right) and a text edit that takes exactly the
-    // remaining width — long strings can't push it past the row.
     ui.horizontal(|ui| {
-        ui.set_width(470.0);
         ui.add_sized([95.0, 22.0], egui::Label::new(label));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.add_sized([75.0, 22.0], egui::Button::new("Browse...")).clicked() {
-                if let Some(path) = rfd::FileDialog::new().pick_file() {
-                    *target = path.to_string_lossy().into_owned();
-                }
+
+        let edit_w = 284.0;
+        // Put TextEdit in a horizontal ScrollArea locked to edit_w so its text
+        // scrolls inside 284px and NEVER pushes the Browse button to the right.
+        egui::ScrollArea::horizontal()
+            .id_salt(label)
+            .max_width(edit_w)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(target)
+                        .desired_width(edit_w)
+                        .clip_text(false),
+                );
+            });
+
+        if ui.add_sized([75.0, 22.0], egui::Button::new("Browse...")).clicked() {
+            if let Some(path) = rfd::FileDialog::new().pick_file() {
+                *target = path.to_string_lossy().into_owned();
             }
-            ui.add_sized(ui.available_size(), egui::TextEdit::singleline(target).clip_text(true));
-        });
+        }
     });
 }
+
+
 
 /// Compute the binary payload size of a firmware file in bytes:
 /// - Intel HEX (`.hex`): sum of the data lengths of all valid type-00 records.
