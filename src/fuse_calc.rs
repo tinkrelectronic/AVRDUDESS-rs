@@ -538,3 +538,125 @@ impl FuseCalcModal {
         applied_result
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bitfield_power_of_two_mask() {
+        assert_eq!(read_bitfield(0xA5, 0xF0), 0xA);
+        assert_eq!(write_bitfield(0x35, 0xF0, 0xA), 0xA5);
+    }
+
+    #[test]
+    fn bitfield_zero_mask_is_noop() {
+        assert_eq!(read_bitfield(0xFF, 0x00), 0);
+        assert_eq!(write_bitfield(0x35, 0x00, 0x9), 0x35);
+    }
+
+    #[test]
+    fn bitfield_contiguous_mask() {
+        // BODLEVEL-style mask: bits 1..=3 (0b1110)
+        assert_eq!(read_bitfield(0b011, 0b1110), 0b01);
+        assert_eq!(write_bitfield(0b0000, 0b1110, 0b101), 0b1010);
+    }
+
+    #[test]
+    fn bitfield_round_trip() {
+        for byte in [0x00, 0x5A, 0xA5, 0xFF] {
+            for mask in [0x01, 0x02, 0x0F, 0xF0] {
+                let val = read_bitfield(byte, mask);
+                assert_eq!(read_bitfield(write_bitfield(byte, mask, val), mask), val);
+            }
+        }
+    }
+
+    #[test]
+    fn find_mcu_by_name_case_insensitive() {
+        assert!(FuseCalcModal::find_mcu("atmega328p", "").is_some());
+        assert!(FuseCalcModal::find_mcu("ATMEGA328P", "").is_some());
+    }
+
+    #[test]
+    fn find_mcu_by_signature_with_prefix_and_spaces() {
+        let def = FuseCalcModal::find_mcu("no-such-mcu", "0x1E 95 0F").expect("signature match");
+        assert_eq!(def.name, "ATmega328P");
+    }
+
+    #[test]
+    fn find_mcu_unknown_returns_none() {
+        assert!(FuseCalcModal::find_mcu("no-such-mcu", "no-such-signature").is_none());
+    }
+
+    #[test]
+    fn find_mcu_shared_signature_variant() {
+        // ATmega168 and ATmega168A share signature 1e9406; a signature lookup
+        // must resolve to one of them regardless of which is found first.
+        let def = FuseCalcModal::find_mcu("no-such-mcu", "1e9406").expect("signature match");
+        assert!(def.name == "ATmega168" || def.name == "ATmega168A");
+    }
+
+    #[test]
+    fn mcu_named_registers_updi_only() {
+        assert!(mcu_named_registers("ATmega4809", "1e9651").is_some()); // updi
+        assert!(mcu_named_registers("ATmega328P", "1e950f").is_none()); // classic
+    }
+
+    #[test]
+    fn extended_fuse_detection() {
+        assert!(mcu_has_extended_fuse("ATmega328P", "1e950f"));
+        assert!(mcu_has_extended_fuse("no-such-mcu", "")); // unknown -> true fallback
+    }
+
+    #[test]
+    fn fuse_database_sanity() {
+        let db = fuse_database();
+        assert!(db.values().any(|m| m.arch == "classic"));
+        assert!(db.values().any(|m| m.arch == "updi"));
+
+        for mcu in db.values() {
+            // registers must be sorted by offset with no duplicates (sorted on load)
+            assert!(mcu.registers.windows(2).all(|w| w[0].offset < w[1].offset));
+            assert!(mcu.lockbits.windows(2).all(|w| w[0].offset <= w[1].offset));
+        }
+    }
+
+    #[test]
+    fn open_for_mcu_classic_populates_registers_and_lock() {
+        let mut m = FuseCalcModal::default();
+        let mut current = HashMap::new();
+        current.insert(0u8, 0x66); // LOW
+        m.open_for_mcu("ATmega328P", "1e950f", &current);
+
+        assert!(m.open);
+        assert_eq!(m.values[&0], 0x66); // provided byte kept
+        assert_eq!(m.hex_inputs[&0], "66");
+        assert!(m.values.contains_key(&1)); // HIGH default filled in
+        assert!(m.values.contains_key(&LOCKBIT_KEY));
+    }
+
+    #[test]
+    fn open_for_mcu_unknown_falls_back_to_raw_bytes() {
+        let mut m = FuseCalcModal::default();
+        m.open_for_mcu("no-such-mcu", "", &HashMap::new());
+
+        assert!(m.open);
+        for key in [0u8, 1u8, 2u8, LOCKBIT_KEY] {
+            assert_eq!(m.values[&key], 0xFF);
+            assert_eq!(m.hex_inputs[&key], "FF");
+        }
+    }
+
+    #[test]
+    fn load_defaults_restores_db_values() {
+        let mut m = FuseCalcModal::default();
+        m.open_for_mcu("ATmega328P", "1e950f", &HashMap::new());
+        m.values.insert(0u8, 0x00); // clobber LOW
+        m.load_defaults();
+
+        let def = FuseCalcModal::find_mcu("ATmega328P", "1e950f").unwrap();
+        let low_default = def.registers.iter().find(|r| r.offset == 0).unwrap().default;
+        assert_eq!(m.values[&0], low_default);
+    }
+}
