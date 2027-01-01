@@ -10,6 +10,8 @@ Ported by TinkRElectronic
 Why? I like AVRDUDESS, I have used it for years. I really felt it deserved a linux port, I also wanted to port it to a more cross os compatability language.
 The main goal is to be as faithful as possible to AVRDUDESS original but also keep it light weight and compatable.
 
+Though, I have one upgrade in the Bit Selector =)
+
 Provided as is without warranty use at your own risk. 
 
 ![AVRDUDESS pic](screenshot.png "")
