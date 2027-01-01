@@ -18,7 +18,6 @@
 mod avrdude;
 mod config;
 mod fuse_calc;
-mod fuses;
 mod ui;
 mod update;
 
