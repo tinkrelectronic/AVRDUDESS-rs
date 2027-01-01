@@ -12,22 +12,20 @@
 
 use super::*;
 
-
 impl App {
     pub(super) fn render_controls_panel(&mut self, ctx: &egui::Context) {
         let tips_on = self.config.data.tool_tips;
         let task_active = self.avrdude.is_running();
-       /*  egui::Window::new("Debug").show(ctx, |ui| {
-    ctx.inspection_ui(ui);
-    ctx.set_debug_on_hover(true);
-});*/
+        /*  egui::Window::new("Debug").show(ctx, |ui| {
+            ctx.inspection_ui(ui);
+            ctx.set_debug_on_hover(true);
+        });*/
         egui::TopBottomPanel::top("controls_panel").show(ctx, |ui| {
-
             /*let avail = ui.available_width();
             let left_w = (avail * 0.60).max(200.0);
             let right_w = (avail - left_w - 8.0).max(140.0);*/
             let avail = ui.available_width();
-            let right_w = 235.0; 
+            let right_w = 235.0;
             let left_w = (avail - right_w - 8.0).max(200.0);
 
             // Allocate the two columns side-by-side, top-aligned so the panels
@@ -48,37 +46,49 @@ impl App {
                             // Shows "desc (id)" when a description exists; falls
                             // back to just the id when desc == id (no description
                             // in avrdude.conf).
-                            let prog_items: Vec<String> = self.visible_programmers()
-                                .iter().map(|p| {
+                            let prog_items: Vec<String> = self
+                                .visible_programmers()
+                                .iter()
+                                .map(|p| {
                                     let desc = p.desc(&self.avrdude.programmers);
                                     if desc != p.id() {
                                         format!("{} ({})", desc, p.id())
                                     } else {
                                         p.id().to_string()
                                     }
-                                }).collect();
-                            let prog_text = self.programmer_idx
+                                })
+                                .collect();
+                            let prog_text = self
+                                .programmer_idx
                                 .and_then(|i| prog_items.get(i))
                                 .cloned()
                                 .unwrap_or_else(|| "none".to_string());
                             let prog_nav_id = egui::Id::new("prog_nav");
-                            let prog_popup_id = ui.make_persistent_id(egui::Id::new("programmer")).with("popup");
+                            let prog_popup_id = ui
+                                .make_persistent_id(egui::Id::new("programmer"))
+                                .with("popup");
                             tip(
                                 egui::ComboBox::from_id_salt("programmer")
                                     .selected_text(prog_text)
                                     .width(ui.available_width())
                                     .show_ui(ui, |ui| {
                                         let (commit, arrow_moved) = self.combo_popup_nav(
-                                            ctx, prog_nav_id, prog_items.len(), self.programmer_idx);
+                                            ctx,
+                                            prog_nav_id,
+                                            prog_items.len(),
+                                            self.programmer_idx,
+                                        );
                                         if let Some(chosen) = commit {
                                             self.programmer_idx = Some(chosen);
                                         }
-                                        let nav = ctx.data_mut(|d| d.get_temp::<usize>(prog_nav_id));
+                                        let nav =
+                                            ctx.data_mut(|d| d.get_temp::<usize>(prog_nav_id));
                                         let mut scroll_resp = None;
                                         for (idx, item) in prog_items.iter().enumerate() {
                                             // Highlighted row is drawn like the selected one so
                                             // arrow-key movement is visible before Enter commits.
-                                            let highlighted = nav == Some(idx) || self.programmer_idx == Some(idx);
+                                            let highlighted = nav == Some(idx)
+                                                || self.programmer_idx == Some(idx);
                                             let resp = ui.selectable_label(highlighted, item);
                                             if nav == Some(idx) && arrow_moved {
                                                 scroll_resp = Some(resp.clone());
@@ -111,13 +121,20 @@ impl App {
                                 );
                                 if ui.button("Refresh").clicked() {
                                     // Remember the currently selected port before re-scanning.
-                                    let saved = self.port_idx.and_then(|i| self.ports.get(i)).cloned();
+                                    let saved =
+                                        self.port_idx.and_then(|i| self.ports.get(i)).cloned();
                                     self.ports = list_ports();
                                     // Keep the selection if the port is still present,
                                     // otherwise fall back to the first entry (or none).
                                     self.port_idx = match saved {
                                         Some(p) => self.ports.iter().position(|x| *x == p),
-                                        None => if self.ports.is_empty() { None } else { Some(0) },
+                                        None => {
+                                            if self.ports.is_empty() {
+                                                None
+                                            } else {
+                                                Some(0)
+                                            }
+                                        }
                                     };
                                 }
 
@@ -126,16 +143,22 @@ impl App {
                                 ui.label("Baud:");
                                 let mut baud = self.baud.clone();
                                 if tip(
-                                    ui.add(egui::TextEdit::singleline(&mut baud)
-                                        .desired_width(60.0)
-                                        .hint_text("bps")),
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut baud)
+                                            .desired_width(60.0)
+                                            .hint_text("bps"),
+                                    ),
                                     tips_on,
                                     "Serial baud rate (-b)",
-                                ).changed() {
+                                )
+                                .changed()
+                                {
                                     self.baud = baud;
                                 }
-                                let baud_presets = ["9600", "19200", "38400", "57600",
-                                                     "115200", "230400", "250000", "500000", "1000000"];
+                                let baud_presets = [
+                                    "9600", "19200", "38400", "57600", "115200", "230400",
+                                    "250000", "500000", "1000000",
+                                ];
                                 egui::ComboBox::from_id_salt("baud_presets")
                                     .width(24.0)
                                     .selected_text("")
@@ -143,7 +166,10 @@ impl App {
                                         for preset in baud_presets {
                                             // Show the unit in the dropdown but store
                                             // the bare numeric value (avrdude -b).
-                                            if ui.selectable_label(false, format!("{} bps", preset)).clicked() {
+                                            if ui
+                                                .selectable_label(false, format!("{} bps", preset))
+                                                .clicked()
+                                            {
                                                 self.baud = preset.to_string();
                                             }
                                         }
@@ -154,12 +180,16 @@ impl App {
                                 ui.label("Bit clock:");
                                 let mut bitclock = self.bitclock.clone();
                                 if tip(
-                                    ui.add(egui::TextEdit::singleline(&mut bitclock)
-                                        .desired_width(60.0)
-                                        .hint_text("µs")),
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut bitclock)
+                                            .desired_width(60.0)
+                                            .hint_text("µs"),
+                                    ),
                                     tips_on,
                                     "USB programmer bit clock (-B)",
-                                ).changed() {
+                                )
+                                .changed()
+                                {
                                     self.bitclock = bitclock;
                                 }
                                 let bitclock_presets = [
@@ -193,10 +223,16 @@ impl App {
                         });
 
                         // Available memory of the selected MCU (for the usage bars).
-                        let avail_flash = self.visible_mcus().get(self.mcu_idx.unwrap_or(0))
-                            .map(|m| m.flash(&self.avrdude.mcus)).unwrap_or(0);
-                        let avail_eeprom = self.visible_mcus().get(self.mcu_idx.unwrap_or(0))
-                            .map(|m| m.eeprom(&self.avrdude.mcus)).unwrap_or(0);
+                        let avail_flash = self
+                            .visible_mcus()
+                            .get(self.mcu_idx.unwrap_or(0))
+                            .map(|m| m.flash(&self.avrdude.mcus))
+                            .unwrap_or(0);
+                        let avail_eeprom = self
+                            .visible_mcus()
+                            .get(self.mcu_idx.unwrap_or(0))
+                            .map(|m| m.eeprom(&self.avrdude.mcus))
+                            .unwrap_or(0);
 
                         // Flash group. The response rect is captured as a
                         // drag-and-drop target (see handle_dropped_files).
@@ -212,18 +248,29 @@ impl App {
                             ui.horizontal(|ui| {
                                 let mut path_text = self.flash_file.clone().unwrap_or_default();
                                 if tip(
-                                    ui.add(egui::TextEdit::singleline(&mut path_text)
-                                        .desired_width((ui.available_width() - 75.0).max(100.0))
-                                        .hint_text("file path")),
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut path_text)
+                                            .desired_width((ui.available_width() - 75.0).max(100.0))
+                                            .hint_text("file path"),
+                                    ),
                                     tips_on,
                                     "Hex file (.hex)\nYou can also drag and drop files here",
-                                ).changed() {
-                                    self.flash_file = if path_text.is_empty() { None } else { Some(path_text) };
+                                )
+                                .changed()
+                                {
+                                    self.flash_file = if path_text.is_empty() {
+                                        None
+                                    } else {
+                                        Some(path_text)
+                                    };
                                     self.update_file_sizes(true);
                                 }
                                 if ui.button("Browse...").clicked() {
                                     let dialog = rfd::FileDialog::new()
-                                        .add_filter("Firmware files", &["hex", "ihex", "bin", "elf", "srec", "mot", "s19"])
+                                        .add_filter(
+                                            "Firmware files",
+                                            &["hex", "ihex", "bin", "elf", "srec", "mot", "s19"],
+                                        )
                                         .add_filter("Intel Hex", &["hex", "ihex"])
                                         .add_filter("Raw binary", &["bin"])
                                         .add_filter("ELF", &["elf"])
@@ -231,9 +278,7 @@ impl App {
                                         .add_filter("All files", &["*"]);
                                     self.flash_file = if self.flash_op_idx == 1 {
                                         // Read: save chip contents to a file.
-                                        dialog
-                                            .set_file_name("flash.hex")
-                                            .save_file()
+                                        dialog.set_file_name("flash.hex").save_file()
                                     } else {
                                         // Write/Verify: pick an existing file.
                                         dialog.pick_file()
@@ -249,19 +294,23 @@ impl App {
                                 ui.radio_value(&mut op_idx, 0, "Write");
                                 ui.radio_value(&mut op_idx, 1, "Read");
                                 ui.radio_value(&mut op_idx, 2, "Verify");
-                                                                
+
                                 if op_idx != self.flash_op_idx {
                                     self.flash_op_idx = op_idx;
                                 }
 
                                 let go_btn = ui.add_enabled(!task_active, egui::Button::new("Go"));
                                 if tip(go_btn, tips_on, "Only write/read/verify flash").clicked() {
-                                    self.run_file_op("flash", self.flash_file.clone(), self.flash_op_idx, self.flash_fmt_idx);
+                                    self.run_file_op(
+                                        "flash",
+                                        self.flash_file.clone(),
+                                        self.flash_op_idx,
+                                        self.flash_fmt_idx,
+                                    );
                                 }
                                 ui.add_space(12.0);
                                 fmt_combo(ui, "flash", &mut self.flash_fmt_idx);
                             });
-
                         });
                         self.flash_row_rect = Some(flash_resp.response.rect);
 
@@ -279,18 +328,32 @@ impl App {
                             ui.horizontal(|ui| {
                                 let mut path_text = self.eeprom_file.clone().unwrap_or_default();
                                 if tip(
-                                    ui.add(egui::TextEdit::singleline(&mut path_text)
-                                        .desired_width((ui.available_width() - 75.0).max(100.0))
-                                        .hint_text("file path")),
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut path_text)
+                                            .desired_width((ui.available_width() - 75.0).max(100.0))
+                                            .hint_text("file path"),
+                                    ),
                                     tips_on,
                                     "EEPROM file (.eep)\nYou can also drag and drop files here",
-                                ).changed() {
-                                    self.eeprom_file = if path_text.is_empty() { None } else { Some(path_text) };
+                                )
+                                .changed()
+                                {
+                                    self.eeprom_file = if path_text.is_empty() {
+                                        None
+                                    } else {
+                                        Some(path_text)
+                                    };
                                     self.update_file_sizes(true);
                                 }
                                 if ui.button("Browse...").clicked() {
                                     let dialog = rfd::FileDialog::new()
-                                        .add_filter("EEPROM / Firmware files", &["eep", "hex", "ihex", "bin", "elf", "srec", "mot", "s19"])
+                                        .add_filter(
+                                            "EEPROM / Firmware files",
+                                            &[
+                                                "eep", "hex", "ihex", "bin", "elf", "srec", "mot",
+                                                "s19",
+                                            ],
+                                        )
                                         .add_filter("EEPROM / Intel Hex", &["eep", "hex", "ihex"])
                                         .add_filter("Raw binary", &["bin"])
                                         .add_filter("ELF", &["elf"])
@@ -298,9 +361,7 @@ impl App {
                                         .add_filter("All files", &["*"]);
                                     self.eeprom_file = if self.eeprom_op_idx == 1 {
                                         // Read: save chip contents to a file.
-                                        dialog
-                                            .set_file_name("eeprom.hex")
-                                            .save_file()
+                                        dialog.set_file_name("eeprom.hex").save_file()
                                     } else {
                                         // Write/Verify: pick an existing file.
                                         dialog.pick_file()
@@ -322,12 +383,16 @@ impl App {
 
                                 let go_btn = ui.add_enabled(!task_active, egui::Button::new("Go"));
                                 if tip(go_btn, tips_on, "Only write/read/verify EEPROM").clicked() {
-                                    self.run_file_op("eeprom", self.eeprom_file.clone(), self.eeprom_op_idx, self.eeprom_fmt_idx);
+                                    self.run_file_op(
+                                        "eeprom",
+                                        self.eeprom_file.clone(),
+                                        self.eeprom_op_idx,
+                                        self.eeprom_fmt_idx,
+                                    );
                                 }
-                                ui.add_space(12.0); 
+                                ui.add_space(12.0);
                                 fmt_combo(ui, "eeprom", &mut self.eeprom_fmt_idx);
                             });
-
                         });
                         self.eeprom_row_rect = Some(eeprom_resp.response.rect);
 
@@ -338,9 +403,16 @@ impl App {
                             ui.label(egui::RichText::new("Options").strong());
                             ui.columns(2, |cols| {
                                 cols[0].checkbox(&mut self.opt_force, "Force (-F)");
-                                cols[0].checkbox(&mut self.opt_disable_verify, "Disable verify (-V)");
-                                cols[0].checkbox(&mut self.opt_disable_flash_erase, "Disable flash erase (-D)");
-                                cols[1].checkbox(&mut self.opt_erase_flash_and_eeprom, "Erase flash and EEPROM (-e)");
+                                cols[0]
+                                    .checkbox(&mut self.opt_disable_verify, "Disable verify (-V)");
+                                cols[0].checkbox(
+                                    &mut self.opt_disable_flash_erase,
+                                    "Disable flash erase (-D)",
+                                );
+                                cols[1].checkbox(
+                                    &mut self.opt_erase_flash_and_eeprom,
+                                    "Erase flash and EEPROM (-e)",
+                                );
 
                                 cols[1].checkbox(&mut self.opt_do_not_write, "Do not write (-n)");
                                 // Verbosity combo (original: cmdVerbose, 0-4).
@@ -351,7 +423,13 @@ impl App {
                                         .selected_text(self.verbosity.to_string())
                                         .show_ui(ui, |ui| {
                                             for v in 0u8..=4 {
-                                                if ui.selectable_label(self.verbosity == v, v.to_string()).clicked() {
+                                                if ui
+                                                    .selectable_label(
+                                                        self.verbosity == v,
+                                                        v.to_string(),
+                                                    )
+                                                    .clicked()
+                                                {
                                                     self.verbosity = v;
                                                 }
                                             }
@@ -362,8 +440,17 @@ impl App {
 
                         // Main action row: Program! / Stop / Options / About.
                         ui.horizontal(|ui| {
-                            let program_btn = ui.add_enabled(!task_active, egui::Button::new(egui::RichText::new("Program!").strong()),);
-                            if tip(program_btn, tips_on, "Run the active Flash/EEPROM operations").clicked() {
+                            let program_btn = ui.add_enabled(
+                                !task_active,
+                                egui::Button::new(egui::RichText::new("Program!").strong()),
+                            );
+                            if tip(
+                                program_btn,
+                                tips_on,
+                                "Run the active Flash/EEPROM operations",
+                            )
+                            .clicked()
+                            {
                                 self.run_file_op(
                                     "flash",
                                     self.flash_file.clone(),
@@ -378,30 +465,36 @@ impl App {
                                 );
                             }
 
-                            let stop_btn = ui.add_enabled(task_active, egui::Button::new("Stop") .min_size(egui::vec2(60.0, 0.0)),);
+                            let stop_btn = ui.add_enabled(
+                                task_active,
+                                egui::Button::new("Stop").min_size(egui::vec2(60.0, 0.0)),
+                            );
                             if stop_btn.clicked() {
                                 self.avrdude.stop_process();
                             }
 
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("About").clicked() {
-                            self.about_window_open = true;
-                            }
-                            if ui.button("Options").clicked() {
-                                // Snapshot the current state so Cancel can discard
-                                // edits (original: FormOptions is modal; only OK
-                                // applies changes).
-                                self.options_snapshot = Some(OptionsSnapshot {
-                                    data: self.config.data.clone(),
-                                    programmer_idx: self.programmer_idx,
-                                    mcu_idx: self.mcu_idx,
-                                });
-                                self.options_window_open = true;
-                            }
-                               
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button("About").clicked() {
+                                        self.about_window_open = true;
+                                    }
+                                    if ui.button("Options").clicked() {
+                                        // Snapshot the current state so Cancel can discard
+                                        // edits (original: FormOptions is modal; only OK
+                                        // applies changes).
+                                        self.options_snapshot = Some(OptionsSnapshot {
+                                            data: self.config.data.clone(),
+                                            programmer_idx: self.programmer_idx,
+                                            mcu_idx: self.mcu_idx,
+                                        });
+                                        self.options_window_open = true;
+                                    }
+                                },
+                            );
                         });
-                    });
+                    },
+                );
                 let _left_resp = left_resp;
 
                 // ---- Right column: MCU, Presets, Fuses & lock bits, additional args ----
@@ -416,21 +509,30 @@ impl App {
 
                             // MCU selector (skips deprecated/hidden parts), stretched
                             // across the full inner width of the panel.
-                            let mcu_items: Vec<String> = self.visible_mcus()
-                                .iter().map(|m| m.part.desc.clone()).collect();
-                            let mcu_text = self.mcu_idx
+                            let mcu_items: Vec<String> = self
+                                .visible_mcus()
+                                .iter()
+                                .map(|m| m.part.desc.clone())
+                                .collect();
+                            let mcu_text = self
+                                .mcu_idx
                                 .and_then(|i| mcu_items.get(i))
                                 .cloned()
                                 .unwrap_or_else(|| "none".to_string());
                             let mcu_nav_id = egui::Id::new("mcu_nav");
-                            let mcu_popup_id = ui.make_persistent_id(egui::Id::new("mcu")).with("popup");
+                            let mcu_popup_id =
+                                ui.make_persistent_id(egui::Id::new("mcu")).with("popup");
                             tip(
                                 egui::ComboBox::from_id_salt("mcu")
                                     .selected_text(mcu_text)
                                     .width(ui.available_width())
                                     .show_ui(ui, |ui| {
                                         let (commit, arrow_moved) = self.combo_popup_nav(
-                                            ctx, mcu_nav_id, mcu_items.len(), self.mcu_idx);
+                                            ctx,
+                                            mcu_nav_id,
+                                            mcu_items.len(),
+                                            self.mcu_idx,
+                                        );
                                         if let Some(chosen) = commit {
                                             // The prev_mcu_idx check below runs after the
                                             // ComboBox in this same frame, so setting mcu_idx
@@ -442,7 +544,8 @@ impl App {
                                         for (idx, item) in mcu_items.iter().enumerate() {
                                             // Highlighted row is drawn like the selected one so
                                             // arrow-key movement is visible before Enter commits.
-                                            let highlighted = nav == Some(idx) || self.mcu_idx == Some(idx);
+                                            let highlighted =
+                                                nav == Some(idx) || self.mcu_idx == Some(idx);
                                             let resp = ui.selectable_label(highlighted, item);
                                             if nav == Some(idx) && arrow_moved {
                                                 scroll_resp = Some(resp.clone());
@@ -475,11 +578,25 @@ impl App {
 
                             // Flash / EEPROM sizes of the selected MCU, shown in KB
                             // (or B when under 1024 bytes).
-                            let flash_label = self.visible_mcus().get(self.mcu_idx.unwrap_or(0))
-                                .map(|m| format!("Flash: {}", format_size_kb(m.flash(&self.avrdude.mcus))))
+                            let flash_label = self
+                                .visible_mcus()
+                                .get(self.mcu_idx.unwrap_or(0))
+                                .map(|m| {
+                                    format!(
+                                        "Flash: {}",
+                                        format_size_kb(m.flash(&self.avrdude.mcus))
+                                    )
+                                })
                                 .unwrap_or_else(|| "Flash: Unknown".to_string());
-                            let eeprom_label = self.visible_mcus().get(self.mcu_idx.unwrap_or(0))
-                                .map(|m| format!("EEPROM: {}", format_size_kb(m.eeprom(&self.avrdude.mcus))))
+                            let eeprom_label = self
+                                .visible_mcus()
+                                .get(self.mcu_idx.unwrap_or(0))
+                                .map(|m| {
+                                    format!(
+                                        "EEPROM: {}",
+                                        format_size_kb(m.eeprom(&self.avrdude.mcus))
+                                    )
+                                })
                                 .unwrap_or_else(|| "EEPROM: Unknown".to_string());
 
                             // Sizes stacked on the left, Detect aligned to the right.
@@ -490,7 +607,8 @@ impl App {
                                 });
 
                                 // Detect is disabled while a task runs (Stop must be used).
-                                let detect_btn = ui.add_enabled(!task_active, egui::Button::new("Detect"));
+                                let detect_btn =
+                                    ui.add_enabled(!task_active, egui::Button::new("Detect"));
                                 if detect_btn.clicked() {
                                     self.detect_mcu();
                                 }
@@ -503,19 +621,27 @@ impl App {
                             ui.set_min_width(ui.available_width());
                             ui.label(egui::RichText::new("Presets").strong());
 
-                            let preset_names: Vec<String> = self.presets.items().iter()
+                            let preset_names: Vec<String> = self
+                                .presets
+                                .items()
+                                .iter()
                                 .map(|p| p.name.clone())
                                 .collect();
                             // Preset selector stretched across the full inner width.
                             egui::ComboBox::from_id_salt("preset")
-                                .selected_text(self.preset_idx
-                                    .and_then(|i| preset_names.get(i))
-                                    .cloned()
-                                    .unwrap_or_else(|| "none".to_string()))
+                                .selected_text(
+                                    self.preset_idx
+                                        .and_then(|i| preset_names.get(i))
+                                        .cloned()
+                                        .unwrap_or_else(|| "none".to_string()),
+                                )
                                 .width(ui.available_width())
                                 .show_ui(ui, |ui| {
                                     for (idx, item) in preset_names.iter().enumerate() {
-                                        if ui.selectable_label(self.preset_idx == Some(idx), item).clicked() {
+                                        if ui
+                                            .selectable_label(self.preset_idx == Some(idx), item)
+                                            .clicked()
+                                        {
                                             self.preset_idx = Some(idx);
                                         }
                                     }
@@ -532,103 +658,221 @@ impl App {
 
                             // Manager button opens the preset manager dialog.
                             ui.vertical_centered(|ui| {
-                            let btn_width = ui.available_width() * 0.75;
-                             if ui
-                            .add_sized([btn_width, 24.0], egui::Button::new("Preset Manager"))
-                            .clicked()
-                            {
-                            self.pm_selected = None;
-                            self.preset_manager_open = true;
-                            }
+                                let btn_width = ui.available_width() * 0.75;
+                                if ui
+                                    .add_sized(
+                                        [btn_width, 24.0],
+                                        egui::Button::new("Preset Manager"),
+                                    )
+                                    .clicked()
+                                {
+                                    self.pm_selected = None;
+                                    self.preset_manager_open = true;
+                                }
                             });
                         });
 
-                        // Fuses & lock bits group: L/H/E/LB rows stacked on the left
-                        // with ~55px hex boxes and per-row controls (AVRDUDESS 2.5 style).
+                        // Fuses & lock bits group: L/H/E/LB rows on classic AVRs, or a compact
+                        // 2-column grid of named registers (WDTCFG, SYSCFG0, etc.) on UPDI/XMEGA.
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             ui.label(egui::RichText::new("Fuses & lock bits").strong());
 
-                            // L row: input + Read/Write buttons side-by-side.
-                            ui.horizontal(|ui| {
-                                ui.add_sized([20.0, 18.0], egui::Label::new("L"));
-                                let mut hex_text = self.fuse_hex[0].clone();
-                                if tip(
-                                    ui.add(egui::TextEdit::singleline(&mut hex_text)
-                                        .desired_width(55.0)),
-                                    tips_on,
-                                    Self::FUSE_TYPES[0].description(),
-                                ).changed() {
-                                    self.fuse_hex[0] = hex_text;
+                            let sig = self.selected_mcu_signature();
+                            let mcu_name = self
+                                .visible_mcus()
+                                .get(self.mcu_idx.unwrap_or(0))
+                                .map(|m| m.part.desc.clone())
+                                .unwrap_or_default();
+
+                            if let Some(named_regs) =
+                                crate::fuse_calc::mcu_named_registers(&mcu_name, &sig)
+                            {
+                                // Seed factory defaults whenever the user selects a new UPDI/XMEGA MCU
+                                if self.named_fuses_mcu != mcu_name {
+                                    self.named_fuses.clear();
+                                    let use_prefix = self.fuse_hex[0].trim().starts_with("0x");
+                                    for reg in named_regs {
+                                        let formatted = if use_prefix {
+                                            format!("0x{:02X}", reg.default)
+                                        } else {
+                                            format!("{:02X}", reg.default)
+                                        };
+                                        self.named_fuses.insert(reg.name.clone(), formatted);
+                                    }
+                                    self.named_fuses_mcu = mcu_name.clone();
                                 }
 
-                                let read_btn = ui.add_enabled(!task_active, egui::Button::new("Read"));
-                                if tip(read_btn, tips_on, "Read fuses now").clicked() {
-                                    self.read_fuses();
-                                }
-                                let write_btn = ui.add_enabled(!task_active, egui::Button::new("Write"));
-                                if tip(write_btn, tips_on, "Write fuses now").clicked() {
-                                    self.write_fuses();
-                                }
-                            });
+                                // Top bar for UPDI/XMEGA: Read, Write, and Set fuses
+                                ui.horizontal(|ui| {
+                                    let read_btn =
+                                        ui.add_enabled(!task_active, egui::Button::new("Read"));
+                                    if tip(read_btn, tips_on, "Read fuses now").clicked() {
+                                        self.read_fuses();
+                                    }
+                                    let write_btn =
+                                        ui.add_enabled(!task_active, egui::Button::new("Write"));
+                                    if tip(write_btn, tips_on, "Write fuses now").clicked() {
+                                        self.write_fuses();
+                                    }
+                                    ui.checkbox(&mut self.opt_set_fuses, "Set fuses");
+                                });
 
-                            // H row: input + Set fuses checkbox.
-                            ui.horizontal(|ui| {
-                                ui.add_sized([20.0, 18.0], egui::Label::new("H"));
-                                let mut hex_text = self.fuse_hex[1].clone();
-                                if tip(
-                                    ui.add(egui::TextEdit::singleline(&mut hex_text)
-                                        .desired_width(55.0)),
-                                    tips_on,
-                                    Self::FUSE_TYPES[1].description(),
-                                ).changed() {
-                                    self.fuse_hex[1] = hex_text;
-                                }
+                                // Compact 2-column grid of named registers
+                                egui::Grid::new("updi_named_fuses_grid")
+                                    .num_columns(2)
+                                    .spacing([10.0, 4.0])
+                                    .show(ui, |ui| {
+                                        for (idx, reg) in named_regs.iter().enumerate() {
+                                            ui.horizontal(|ui| {
+                                                ui.add_sized(
+                                                    [64.0, 18.0],
+                                                    egui::Label::new(
+                                                        egui::RichText::new(&reg.name).small(),
+                                                    ),
+                                                );
+                                                let mut hex_text = self
+                                                    .named_fuses
+                                                    .get(&reg.name)
+                                                    .cloned()
+                                                    .unwrap_or_else(|| {
+                                                        format!("0x{:02X}", reg.default)
+                                                    });
+                                                if ui
+                                                    .add(
+                                                        egui::TextEdit::singleline(&mut hex_text)
+                                                            .desired_width(45.0),
+                                                    )
+                                                    .changed()
+                                                {
+                                                    self.named_fuses
+                                                        .insert(reg.name.clone(), hex_text);
+                                                    self.update_cmd_line();
+                                                }
+                                            });
+                                            if idx % 2 == 1 {
+                                                ui.end_row();
+                                            }
+                                        }
+                                    });
+                            } else {
+                                // --- CLASSIC AVR: L / H / E rows ---
+                                // L row: input + Read/Write buttons side-by-side.
+                                ui.horizontal(|ui| {
+                                    ui.add_sized([20.0, 18.0], egui::Label::new("L"));
+                                    let mut hex_text = self.fuse_hex[0].clone();
+                                    if tip(
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut hex_text)
+                                                .desired_width(55.0),
+                                        ),
+                                        tips_on,
+                                        Self::FUSE_TYPES[0].description(),
+                                    )
+                                    .changed()
+                                    {
+                                        self.fuse_hex[0] = hex_text;
+                                    }
 
-                                ui.checkbox(&mut self.opt_set_fuses, "Set fuses");
-                            });
+                                    let read_btn =
+                                        ui.add_enabled(!task_active, egui::Button::new("Read"));
+                                    if tip(read_btn, tips_on, "Read fuses now").clicked() {
+                                        self.read_fuses();
+                                    }
+                                    let write_btn =
+                                        ui.add_enabled(!task_active, egui::Button::new("Write"));
+                                    if tip(write_btn, tips_on, "Write fuses now").clicked() {
+                                        self.write_fuses();
+                                    }
+                                });
 
-                            // E row: input + fuse calculator link to the right.
-                            ui.horizontal(|ui| {
-                                ui.add_sized([20.0, 18.0], egui::Label::new("E"));
-                                let mut hex_text = self.fuse_hex[2].clone();
-                                if tip(
-                                    ui.add(egui::TextEdit::singleline(&mut hex_text)
-                                        .desired_width(55.0)),
-                                    tips_on,
-                                    Self::FUSE_TYPES[2].description(),
-                                ).changed() {
-                                    self.fuse_hex[2] = hex_text;
-                                }
+                                // H row: input + Set fuses checkbox.
+                                ui.horizontal(|ui| {
+                                    ui.add_sized([20.0, 18.0], egui::Label::new("H"));
+                                    let mut hex_text = self.fuse_hex[1].clone();
+                                    if tip(
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut hex_text)
+                                                .desired_width(55.0),
+                                        ),
+                                        tips_on,
+                                        Self::FUSE_TYPES[1].description(),
+                                    )
+                                    .changed()
+                                    {
+                                        self.fuse_hex[1] = hex_text;
+                                    }
 
-                                // Opens engbedded.com/fusecalc in the browser
-                                // via egui's OpenUrl output.
-                                if ui.add(egui::Button::new("Fuse Settings")
-                                    .frame(false)
-                                    .small()).clicked() {
-                                    ui.ctx().open_url(egui::OpenUrl::same_tab(
-                                        "https://www.engbedded.com/fusecalc/"));
-                                }
-                            });
+                                    ui.checkbox(&mut self.opt_set_fuses, "Set fuses");
+                                });
 
-                            // LB row: input + Read/Write buttons side-by-side.
+                                // E row: input (disabled/greyed out on 2-fuse MCUs like ATmega8)
+                                let has_efuse =
+                                    crate::fuse_calc::mcu_has_extended_fuse(&mcu_name, &sig);
+
+                                ui.horizontal(|ui| {
+                                    ui.add_sized([20.0, 18.0], egui::Label::new("E"));
+                                    let mut hex_text = if has_efuse {
+                                        self.fuse_hex[2].clone()
+                                    } else {
+                                        String::new()
+                                    };
+                                    if tip(
+                                        ui.add_enabled(
+                                            has_efuse,
+                                            egui::TextEdit::singleline(&mut hex_text)
+                                                .desired_width(55.0),
+                                        ),
+                                        tips_on,
+                                        Self::FUSE_TYPES[2].description(),
+                                    )
+                                    .changed()
+                                    {
+                                        self.fuse_hex[2] = hex_text;
+                                        self.update_cmd_line();
+                                    }
+                                });
+                            }
+
+                                                        let is_classic =
+                                crate::fuse_calc::mcu_named_registers(&mcu_name, &sig).is_none();
+                            if !is_classic {
+                                self.opt_set_lock = false;
+                            }
+
+                            // LB row: input + Read/Write buttons side-by-side (classic AVRs only).
                             ui.horizontal(|ui| {
                                 ui.add_sized([20.0, 18.0], egui::Label::new("LB"));
-                                let mut hex_text = self.fuse_hex[3].clone();
+                                let mut hex_text = if is_classic {
+                                    self.fuse_hex[3].clone()
+                                } else {
+                                    String::new()
+                                };
                                 if tip(
-                                    ui.add(egui::TextEdit::singleline(&mut hex_text)
-                                        .desired_width(55.0)),
+                                    ui.add_enabled(
+                                        is_classic,
+                                        egui::TextEdit::singleline(&mut hex_text)
+                                            .desired_width(55.0),
+                                    ),
                                     tips_on,
                                     Self::FUSE_TYPES[3].description(),
-                                ).changed() {
+                                )
+                                .changed()
+                                {
                                     self.fuse_hex[3] = hex_text;
                                 }
 
-                                let read_btn = ui.add_enabled(!task_active, egui::Button::new("Read"));
+                                let read_btn = ui.add_enabled(
+                                    !task_active && is_classic,
+                                    egui::Button::new("Read"),
+                                );
                                 if tip(read_btn, tips_on, "Read lock bits now").clicked() {
                                     self.read_fuses();
                                 }
-                                let write_btn = ui.add_enabled(!task_active, egui::Button::new("Write"));
+                                let write_btn = ui.add_enabled(
+                                    !task_active && is_classic,
+                                    egui::Button::new("Write"),
+                                );
                                 if tip(write_btn, tips_on, "Write lock bits now").clicked() {
                                     self.write_fuses();
                                 }
@@ -637,25 +881,53 @@ impl App {
                             // Set lock indented to align under the Read button above.
                             ui.horizontal(|ui| {
                                 ui.add_space(24.0);
-                                ui.checkbox(&mut self.opt_set_lock, "Set lock");
+                                ui.add_enabled(
+                                    is_classic,
+                                    egui::Checkbox::new(&mut self.opt_set_lock, "Set lock"),
+                                );
                             });
 
-                            // Full-width Bit... button at the bottom of the panel.
+
+                            // Full-width Bit Selector button at the bottom of the panel.
                             ui.vertical_centered(|ui| {
-                            if ui
-                                .add_sized(
-                                    [ui.available_width() *0.75, ui.spacing().interact_size.y],
-                                    egui::Button::new("Bit Selector"),
-                                )
-                                .clicked()
+                                if ui
+                                    .add_sized(
+                                        [ui.available_width() * 0.75, ui.spacing().interact_size.y],
+                                        egui::Button::new("Bit Selector"),
+                                    )
+                                    .clicked()
                                 {
-                                // Snapshot the current values so Cancel can discard
-                                // edits (original: FormFuseSelector returns null on
-                                // cancel; only OK applies the edited values).
-                                self.fuse_snapshot = self.fuse_hex.clone();
-                                self.fuse_window_open = true;
+                                    let mut current = std::collections::HashMap::new();
+                                    if let Some(named_regs) =
+                                        crate::fuse_calc::mcu_named_registers(&mcu_name, &sig)
+                                    {
+                                        for reg in named_regs {
+                                            if let Some(hex_str) = self.named_fuses.get(&reg.name) {
+                                                let clean = hex_str
+                                                    .trim()
+                                                    .trim_start_matches("0x")
+                                                    .trim_start_matches("0X");
+                                                if let Ok(val) = u8::from_str_radix(clean, 16) {
+                                                    current.insert(reg.offset, val);
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        let keys = [0u8, 1u8, 2u8, crate::fuse_calc::LOCKBIT_KEY];
+                                        for (i, &key) in keys.iter().enumerate() {
+                                            if let Some(hex_str) = self.fuse_hex.get(i) {
+                                                let clean = hex_str
+                                                    .trim()
+                                                    .trim_start_matches("0x")
+                                                    .trim_start_matches("0X");
+                                                if let Ok(val) = u8::from_str_radix(clean, 16) {
+                                                    current.insert(key, val);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    self.fuse_calc.open_for_mcu(&mcu_name, &sig, &current);
                                 }
-                            
                             });
                         });
 
@@ -665,15 +937,20 @@ impl App {
                             ui.label(egui::RichText::new("Additional command line args").strong());
                             let mut extra = self.additional_args.clone();
                             if tip(
-                                ui.add(egui::TextEdit::singleline(&mut extra)
-                                    .hint_text("raw avrdude arguments")),
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut extra)
+                                        .hint_text("raw avrdude arguments"),
+                                ),
                                 tips_on,
                                 "Extra arguments passed verbatim to avrdude",
-                            ).changed() {
+                            )
+                            .changed()
+                            {
                                 self.additional_args = extra;
                             }
                         });
-                    });
+                    },
+                );
                 let _right_resp = right_resp;
             });
 
@@ -690,15 +967,17 @@ impl App {
                     egui::ScrollArea::horizontal()
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            ui.add(egui::TextEdit::singleline(&mut cmd_view)
-                                .id(egui::Id::new("cmdline_preview"))
-                                .desired_width(ui.available_width())
-                                .font(egui::FontId::monospace(12.0))
-                                // singleline defaults to clip_text(true), which
-                                // caps the widget at the available width; false
-                                // expands it to the full text so the ScrollArea
-                                // can scroll/select the whole command line.
-                                .clip_text(false))
+                            ui.add(
+                                egui::TextEdit::singleline(&mut cmd_view)
+                                    .id(egui::Id::new("cmdline_preview"))
+                                    .desired_width(ui.available_width())
+                                    .font(egui::FontId::monospace(12.0))
+                                    // singleline defaults to clip_text(true), which
+                                    // caps the widget at the available width; false
+                                    // expands it to the full text so the ScrollArea
+                                    // can scroll/select the whole command line.
+                                    .clip_text(false),
+                            )
                         })
                         .inner,
                     tips_on,
@@ -706,6 +985,5 @@ impl App {
                 );
             });
         });
-        
     }
 }

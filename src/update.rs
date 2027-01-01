@@ -104,7 +104,10 @@ pub struct UpdateData {
 impl UpdateData {
     /// The newest release in the feed (original: UpdateData.Latest).
     pub fn latest(&self) -> Option<&ReleaseEntry> {
-        self.releases.items().iter().max_by_key(|r| (r.major, r.minor))
+        self.releases
+            .items()
+            .iter()
+            .max_by_key(|r| (r.major, r.minor))
     }
 
     /// True when the newest release is newer than this build (original:
@@ -128,15 +131,18 @@ impl UpdateData {
 /// Fetch and parse the update feed (UpdateCheck.Now()).
 pub fn check_for_update() -> Result<UpdateData, String> {
     let body = ureq::get(UPDATE_ADDR)
-        .set("User-Agent", "Mozilla/5.0 (compatible; AVRDUDESS VERSION CHECKER)")
+        .set(
+            "User-Agent",
+            "Mozilla/5.0 (compatible; AVRDUDESS VERSION CHECKER)",
+        )
         .timeout(std::time::Duration::from_secs(30))
         .call()
         .map_err(|e| e.to_string())?
         .into_string()
         .map_err(|e| e.to_string())?;
 
-    let data: UpdateData = de::from_str(&body)
-        .map_err(|e| format!("failed to parse update feed: {}", e))?;
+    let data: UpdateData =
+        de::from_str(&body).map_err(|e| format!("failed to parse update feed: {}", e))?;
 
     if data.releases.items().is_empty() {
         return Err("Update XML is missing release entries".to_string());
@@ -155,28 +161,28 @@ mod tests {
 
     const SAMPLE_FEED: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <version>
-	<major>2</major>
-	<minor>20</minor>
-	<date>1756335600</date>
-	<updateAddr>https://about:blank</updateAddr>
+    <major>2</major>
+    <minor>20</minor>
+    <date>1756335600</date>
+    <updateAddr>https://about:blank</updateAddr>
 
-	<releases>
+    <releases>
 
-		<release>
-			<major>2</major>
-			<minor>20</minor>
-			<date>1756335600</date>
-			<info>- Fix some MCUs being detected as ATA661xx parts (again)</info>
-		</release>
+        <release>
+            <major>2</major>
+            <minor>20</minor>
+            <date>1756335600</date>
+            <info>- Fix some MCUs being detected as ATA661xx parts (again)</info>
+        </release>
 
-		<release>
-			<major>2</major>
-			<minor>19</minor>
-			<date>1751756400</date>
-			<info>- Update AVRDUDE to v8.1</info>
-		</release>
+        <release>
+            <major>2</major>
+            <minor>19</minor>
+            <date>1751756400</date>
+            <info>- Update AVRDUDE to v8.1</info>
+        </release>
 
-	</releases>
+    </releases>
 </version>"#;
 
     #[test]

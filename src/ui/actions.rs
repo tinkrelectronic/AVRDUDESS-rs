@@ -13,17 +13,27 @@
 use super::*;
 
 impl App {
-/// Build `-p/-c/-P ... -U <mem>:<op>:"<file>":<fmt>` and launch avrdude.
-    pub(super) fn run_file_op(&mut self, memory: &str, file: Option<String>, op_idx: usize, fmt_idx: usize) {
+    /// Build `-p/-c/-P ... -U <mem>:<op>:"<file>":<fmt>` and launch avrdude.
+    pub(super) fn run_file_op(
+        &mut self,
+        memory: &str,
+        file: Option<String>,
+        op_idx: usize,
+        fmt_idx: usize,
+    ) {
         let Some(file) = file else {
             self.log.push_str("\nNo file selected.\n");
             return;
         };
         // Map the filtered display indices back to actual IDs.
-        let mcu_id = self.visible_mcus()
-            .get(self.mcu_idx.unwrap_or(0)).map(|m| m.id().to_string());
-        let prog_id = self.visible_programmers()
-            .get(self.programmer_idx.unwrap_or(0)).map(|p| p.id().to_string());
+        let mcu_id = self
+            .visible_mcus()
+            .get(self.mcu_idx.unwrap_or(0))
+            .map(|m| m.id().to_string());
+        let prog_id = self
+            .visible_programmers()
+            .get(self.programmer_idx.unwrap_or(0))
+            .map(|p| p.id().to_string());
         let port = self.port_idx.and_then(|i| self.ports.get(i)).cloned();
 
         if mcu_id.is_none() || prog_id.is_none() {
@@ -37,10 +47,7 @@ impl App {
 
         let op = OPS[op_idx].1;
         let fmt = FILE_FORMATS[fmt_idx].ext;
-        let mut args = format!(
-            "-p {} -c {} -P {}",
-            mcu_id.unwrap(), prog_id.unwrap(), port
-        );
+        let mut args = format!("-p {} -c {} -P {}", mcu_id.unwrap(), prog_id.unwrap(), port);
         self.push_speed_args(&mut args);
         self.push_option_flags(&mut args);
         args.push_str(&format!(" -U {}:{}:\"{}\":{}", memory, op, file, fmt));
@@ -104,10 +111,14 @@ impl App {
     /// in the read-only txtCmdLine box). Options are only included when set,
     /// matching generateMain/generate().
     pub(super) fn update_cmd_line(&mut self) {
-        let mcu_id = self.visible_mcus()
-            .get(self.mcu_idx.unwrap_or(0)).map(|m| m.id().to_string());
-        let prog_id = self.visible_programmers()
-            .get(self.programmer_idx.unwrap_or(0)).map(|p| p.id().to_string());
+        let mcu_id = self
+            .visible_mcus()
+            .get(self.mcu_idx.unwrap_or(0))
+            .map(|m| m.id().to_string());
+        let prog_id = self
+            .visible_programmers()
+            .get(self.programmer_idx.unwrap_or(0))
+            .map(|p| p.id().to_string());
         let port = self.port_idx.and_then(|i| self.ports.get(i)).cloned();
 
         let mut parts: Vec<String> = Vec::new();
@@ -152,12 +163,73 @@ impl App {
                 OPS[self.eeprom_op_idx].1, file, FILE_FORMATS[self.eeprom_fmt_idx].ext
             ));
         }
+                if self.opt_set_fuses {
+            let sig = self.selected_mcu_signature();
+            let mcu_name = self
+                .visible_mcus()
+                .get(self.mcu_idx.unwrap_or(0))
+                .map(|m| m.part.desc.as_str())
+                .unwrap_or_default();
+
+            if let Some(named_regs) = crate::fuse_calc::mcu_named_registers(mcu_name, &sig) {
+                for reg in named_regs {
+                    if let Some(hex_str) = self.named_fuses.get(&reg.name) {
+                        let raw = hex_str
+                            .trim()
+                            .trim_start_matches("0x")
+                            .trim_start_matches("0X");
+                        if !raw.is_empty() {
+                            // AVRDUDE names XMEGA fuses `fuse0`..`fuse5` and UPDI fuses lowercase (`wdtcfg`, `syscfg0`, etc.)
+                            let avrdude_mem = if let Some(idx) = reg.name.strip_prefix("FUSEBYTE") {
+                                format!("fuse{}", idx)
+                            } else {
+                                reg.name.to_ascii_lowercase()
+                            };
+                            parts.push(format!("-U {}:w:0x{}:m", avrdude_mem, raw));
+                        }
+                    }
+                }
+            } else {
+                let has_efuse = crate::fuse_calc::mcu_has_extended_fuse(mcu_name, &sig);
+                let fuse_names = ["lfuse", "hfuse", "efuse"];
+                for (i, mem_name) in fuse_names.iter().enumerate() {
+                    if i == 2 && !has_efuse {
+                        continue;
+                    }
+                    let raw = self.fuse_hex[i]
+                        .trim()
+                        .trim_start_matches("0x")
+                        .trim_start_matches("0X");
+                    if !raw.is_empty() {
+                        parts.push(format!("-U {}:w:0x{}:m", mem_name, raw));
+                    }
+                }
+            }
+        }
+
+               if self.opt_set_lock {
+            let sig = self.selected_mcu_signature();
+            let mcu_name = self
+                .visible_mcus()
+                .get(self.mcu_idx.unwrap_or(0))
+                .map(|m| m.part.desc.as_str())
+                .unwrap_or_default();
+
+            if crate::fuse_calc::mcu_named_registers(mcu_name, &sig).is_none() {
+                let raw = self.fuse_hex[3]
+                    .trim()
+                    .trim_start_matches("0x")
+                    .trim_start_matches("0X");
+                if !raw.is_empty() {
+                    parts.push(format!("-U lock:w:0x{}:m", raw));
+                }
+            }
+        }
+
 
         self.cmd_line = parts.join(" ");
     }
 
-   
-    
     // ---------------------------------------------------------------------
     // Part filtering (hidden lists from Options)
     // ---------------------------------------------------------------------
@@ -165,7 +237,9 @@ impl App {
     /// Programmers shown in the main list: not deprecated and not hidden by
     /// the user in the Options window.
     pub(super) fn visible_programmers(&self) -> Vec<&crate::avrdude::Programmer> {
-        self.avrdude.programmers.iter()
+        self.avrdude
+            .programmers
+            .iter()
             .filter(|p| !p.part.ignore && !self.config.data.hidden_programmers.contains(p.id()))
             .collect()
     }
@@ -173,7 +247,9 @@ impl App {
     /// MCUs shown in the main list: not deprecated and not hidden by the user
     /// in the Options window.
     pub(super) fn visible_mcus(&self) -> Vec<&crate::avrdude::Mcu> {
-        self.avrdude.mcus.iter()
+        self.avrdude
+            .mcus
+            .iter()
             .filter(|m| !m.part.ignore && !self.config.data.hidden_mcus.contains(m.id()))
             .collect()
     }
@@ -193,10 +269,20 @@ impl App {
     /// Build the `-p <mcu> -c <prog> -P <port>` prefix for fuse operations.
     /// Returns `None` if a selection is missing.
     pub(super) fn fuse_base_args(&self) -> Option<String> {
-        let mcu_id = self.avrdude.mcus.iter().filter(|m| !m.part.ignore)
-            .nth(self.mcu_idx.unwrap_or(0)).map(|m| m.id().to_string())?;
-        let prog_id = self.avrdude.programmers.iter().filter(|p| !p.part.ignore)
-            .nth(self.programmer_idx.unwrap_or(0)).map(|p| p.id().to_string())?;
+        let mcu_id = self
+            .avrdude
+            .mcus
+            .iter()
+            .filter(|m| !m.part.ignore)
+            .nth(self.mcu_idx.unwrap_or(0))
+            .map(|m| m.id().to_string())?;
+        let prog_id = self
+            .avrdude
+            .programmers
+            .iter()
+            .filter(|p| !p.part.ignore)
+            .nth(self.programmer_idx.unwrap_or(0))
+            .map(|p| p.id().to_string())?;
         let port = self.port_idx.and_then(|i| self.ports.get(i))?.clone();
         let mut args = format!("-p {} -c {} -P {}", mcu_id, prog_id, port);
         self.push_speed_args(&mut args);
@@ -206,18 +292,46 @@ impl App {
 
     /// The four fuse/lock types in display order (lfuse, hfuse, efuse, lock).
     pub(super) const FUSE_TYPES: [FuseLockType; 4] = [
-        FuseLockType::Lfuse, FuseLockType::Hfuse, FuseLockType::Efuse, FuseLockType::Lock,
+        FuseLockType::Lfuse,
+        FuseLockType::Hfuse,
+        FuseLockType::Efuse,
+        FuseLockType::Lock,
     ];
+
+        /// Helper: map ATDF register name (`WDTCFG` or `FUSEBYTE0`) to avrdude memory name (`wdtcfg` or `fuse0`).
+    fn avrdude_mem_name(reg_name: &str) -> String {
+        if let Some(idx) = reg_name.strip_prefix("FUSEBYTE") {
+            format!("fuse{}", idx)
+        } else {
+            reg_name.to_ascii_lowercase()
+        }
+    }
 
     /// Read the fuse/lock values from the device (non-blocking; results are
     /// applied in `handle_task_finished` when the process completes).
     pub(super) fn read_fuses(&mut self) {
         let Some(mut args) = self.fuse_base_args() else {
-            self.log.push_str("\nSelect a programmer, MCU and port first.\n");
+            self.log
+                .push_str("\nSelect a programmer, MCU and port first.\n");
             return;
         };
-        for t in Self::FUSE_TYPES {
-            args.push_str(&format!(" -U {}", t.read_arg()));
+
+        let sig = self.selected_mcu_signature();
+        let mcu_name = self
+            .visible_mcus()
+            .get(self.mcu_idx.unwrap_or(0))
+            .map(|m| m.part.desc.as_str())
+            .unwrap_or_default();
+
+        if let Some(named_regs) = crate::fuse_calc::mcu_named_registers(mcu_name, &sig) {
+            for reg in named_regs {
+                let mem = Self::avrdude_mem_name(&reg.name);
+                args.push_str(&format!(" -U {}:r:-:h", mem));
+            }
+        } else {
+            for t in Self::FUSE_TYPES {
+                args.push_str(&format!(" -U {}", t.read_arg()));
+            }
         }
 
         self.launch_task(TaskKind::FuseRead, &args);
@@ -226,21 +340,56 @@ impl App {
     /// Write the current hex fuse/lock values to the device.
     pub(super) fn write_fuses(&mut self) {
         let Some(mut args) = self.fuse_base_args() else {
-            self.log.push_str("\nSelect a programmer, MCU and port first.\n");
+            self.log
+                .push_str("\nSelect a programmer, MCU and port first.\n");
             return;
         };
 
-        // Build one -U per type with the edited hex value.
-        for (i, t) in Self::FUSE_TYPES.iter().enumerate() {
-            let v = self.fuse_hex[i].trim().to_uppercase();
-            // Strip a leading 0x/0X prefix case-insensitively before parsing.
-            let digits = if v.len() >= 2 && v[..2].eq_ignore_ascii_case("0x") { &v[2..] } else { &v };
-            let Ok(val) = u8::from_str_radix(digits, 16) else {
-                self.log.push_str(&format!("\nInvalid hex value for {}.\n", t.description()));
-                return;
-            };
-            // Normalize to two uppercase digits so write_arg always emits e.g. 0xE1.
-            args.push_str(&format!(" -U {}", t.write_arg(&format!("{:02X}", val))));
+        let sig = self.selected_mcu_signature();
+        let mcu_name = self
+            .visible_mcus()
+            .get(self.mcu_idx.unwrap_or(0))
+            .map(|m| m.part.desc.as_str())
+            .unwrap_or_default();
+
+        if let Some(named_regs) = crate::fuse_calc::mcu_named_registers(mcu_name, &sig) {
+            for reg in named_regs {
+                let raw = self
+                    .named_fuses
+                    .get(&reg.name)
+                    .map(|s| s.trim())
+                    .unwrap_or_default();
+                let digits = if raw.len() >= 2 && raw[..2].eq_ignore_ascii_case("0x") {
+                    &raw[2..]
+                } else {
+                    raw
+                };
+                let Ok(val) = u8::from_str_radix(digits, 16) else {
+                    self.log
+                        .push_str(&format!("\nInvalid hex value for {}.\n", reg.name));
+                    return;
+                };
+                let mem = Self::avrdude_mem_name(&reg.name);
+                args.push_str(&format!(" -U {}:w:0x{:02X}:m", mem, val));
+            }
+        } else {
+            // Build one -U per type with the edited hex value.
+            for (i, t) in Self::FUSE_TYPES.iter().enumerate() {
+                let v = self.fuse_hex[i].trim().to_uppercase();
+                // Strip a leading 0x/0X prefix case-insensitively before parsing.
+                let digits = if v.len() >= 2 && v[..2].eq_ignore_ascii_case("0x") {
+                    &v[2..]
+                } else {
+                    &v
+                };
+                let Ok(val) = u8::from_str_radix(digits, 16) else {
+                    self.log
+                        .push_str(&format!("\nInvalid hex value for {}.\n", t.description()));
+                    return;
+                };
+                // Normalize to two uppercase digits so write_arg always emits e.g. 0xE1.
+                args.push_str(&format!(" -U {}", t.write_arg(&format!("{:02X}", val))));
+            }
         }
 
         self.loading = true;
@@ -249,6 +398,7 @@ impl App {
             self.log.push_str("\nFailed to start avrdude.\n");
         }
     }
+
 
     /// Launch a non-blocking avrdude task of the given kind. Shared by the
     /// Detect button and the fuse window's Read button so both stream output
@@ -273,16 +423,27 @@ impl App {
     /// The original passes onlyRedraw=true when Options closes, so no logging there.
     pub(super) fn update_file_sizes(&mut self, log_usage: bool) {
         // Selected MCU provides the available space (with parent fallback).
-        let avail_flash = self.visible_mcus().get(self.mcu_idx.unwrap_or(0))
-            .map(|m| m.flash(&self.avrdude.mcus)).unwrap_or(0);
-        let avail_eeprom = self.visible_mcus().get(self.mcu_idx.unwrap_or(0))
-            .map(|m| m.eeprom(&self.avrdude.mcus)).unwrap_or(0);
+        let avail_flash = self
+            .visible_mcus()
+            .get(self.mcu_idx.unwrap_or(0))
+            .map(|m| m.flash(&self.avrdude.mcus))
+            .unwrap_or(0);
+        let avail_eeprom = self
+            .visible_mcus()
+            .get(self.mcu_idx.unwrap_or(0))
+            .map(|m| m.eeprom(&self.avrdude.mcus))
+            .unwrap_or(0);
 
         // Flash file.
         if let Some(file) = self.flash_file.clone() {
             self.flash_size = payload_size(&file);
             if log_usage && self.flash_size > 0 {
-                Self::log_usage(&mut self.log, &file_name(&file), self.flash_size, avail_flash);
+                Self::log_usage(
+                    &mut self.log,
+                    &file_name(&file),
+                    self.flash_size,
+                    avail_flash,
+                );
             }
         } else {
             self.flash_size = 0;
@@ -292,7 +453,12 @@ impl App {
         if let Some(file) = self.eeprom_file.clone() {
             self.eeprom_size = payload_size(&file);
             if log_usage && self.eeprom_size > 0 {
-                Self::log_usage(&mut self.log, &file_name(&file), self.eeprom_size, avail_eeprom);
+                Self::log_usage(
+                    &mut self.log,
+                    &file_name(&file),
+                    self.eeprom_size,
+                    avail_eeprom,
+                );
             }
         } else {
             self.eeprom_size = 0;
@@ -301,12 +467,20 @@ impl App {
 
     /// Append the usage line for one file to the log (memoryUsageBar's info).
     pub(super) fn log_usage(log: &mut String, name: &str, size: u64, available: i32) {
-        let perc = if available > 0 { size as f32 / available as f32 * 100.0 } else { 0.0 };
+        let perc = if available > 0 {
+            size as f32 / available as f32 * 100.0
+        } else {
+            0.0
+        };
         let out_of_space = size as i64 > available as i64;
         let flag = if out_of_space { " [!]" } else { "" };
         log.push_str(&format!(
             "\n{}: {} / {} Bytes ({:.2}%){}\n",
-            name, format_thousands(size as i32), format_thousands(available), perc, flag
+            name,
+            format_thousands(size as i32),
+            format_thousands(available),
+            perc,
+            flag
         ));
     }
 
@@ -316,7 +490,11 @@ impl App {
     /// .eep -> EEPROM). Files with an unknown extension are ignored.
     pub(super) fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
-            i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect()
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
         });
         if dropped.is_empty() {
             return;
@@ -325,7 +503,8 @@ impl App {
         let pointer_pos = ctx.input(|i| i.pointer.latest_pos());
         for path in &dropped {
             let name = path.to_string_lossy().into_owned();
-            let ext = path.extension()
+            let ext = path
+                .extension()
                 .map(|e| e.to_string_lossy().to_lowercase())
                 .unwrap_or_default();
 
@@ -355,16 +534,19 @@ impl App {
                 "flash" => {
                     self.flash_file = Some(name.clone());
                     self.update_file_sizes(true);
-                    self.log.push_str(&format!("Dropped {} into Flash.\n", name));
+                    self.log
+                        .push_str(&format!("Dropped {} into Flash.\n", name));
                 }
                 "eeprom" => {
                     self.eeprom_file = Some(name.clone());
                     self.update_file_sizes(true);
-                    self.log.push_str(&format!("Dropped {} into EEPROM.\n", name));
+                    self.log
+                        .push_str(&format!("Dropped {} into EEPROM.\n", name));
                 }
                 _ => {
                     self.log.push_str(&format!(
-                        "Ignored dropped file (unsupported type): {}\n", name
+                        "Ignored dropped file (unsupported type): {}\n",
+                        name
                     ));
                 }
             }
@@ -378,8 +560,10 @@ impl App {
     /// is parsed in `handle_task_finished` when the process completes, so an
     /// unresponsive port can never freeze the UI.
     pub(super) fn detect_mcu(&mut self) {
-        let prog_id = self.visible_programmers()
-            .get(self.programmer_idx.unwrap_or(0)).map(|p| p.id().to_string());
+        let prog_id = self
+            .visible_programmers()
+            .get(self.programmer_idx.unwrap_or(0))
+            .map(|p| p.id().to_string());
         let port = self.port_idx.and_then(|i| self.ports.get(i)).cloned();
 
         let Some(prog_id) = prog_id else {
@@ -403,7 +587,11 @@ impl App {
     /// DetectMcu or the fuse values for FuseRead (the original does this in
     /// its async completion callbacks). Called from the poll loop when a
     /// `Finished` event arrives.
-    pub(super) fn handle_task_finished(&mut self, kind: TaskKind, out: &crate::avrdude::ProcessOutput) {
+    pub(super) fn handle_task_finished(
+        &mut self,
+        kind: TaskKind,
+        out: &crate::avrdude::ProcessOutput,
+    ) {
         match kind {
             TaskKind::DetectMcu => {
                 let signature = crate::avrdude::Avrdude::parse_signature(out);
@@ -414,28 +602,26 @@ impl App {
 
                 // Match the signature against known MCUs, skipping combo chips
                 // that share a signature with their standalone part.
-                let matched = self.avrdude.mcus.iter()
-                    .find(|m| m.signature(&self.avrdude.mcus) == signature
-                        && !m.ignore_on_detect());
+                let matched = self.avrdude.mcus.iter().find(|m| {
+                    m.signature(&self.avrdude.mcus) == signature && !m.ignore_on_detect()
+                });
 
                 match matched {
                     Some(m) => {
-                        self.log.push_str(&format!(
-                            "Detected {} = {}\n", signature, m.part.desc
-                        ));
+                        self.log
+                            .push_str(&format!("Detected {} = {}\n", signature, m.part.desc));
                         // Select the detected MCU in the filtered combo list.
                         let visible: Vec<&crate::avrdude::Mcu> = self.visible_mcus();
                         self.mcu_idx = visible.iter().position(|v| v.id() == m.id());
                     }
                     None => {
-                        self.log.push_str(&format!("Unknown signature {}\n", signature));
+                        self.log
+                            .push_str(&format!("Unknown signature {}\n", signature));
                     }
                 }
             }
             TaskKind::FuseRead => {
-                let values = crate::avrdude::Avrdude::parse_fuse_values(
-                    out, &Self::FUSE_TYPES,
-                );
+                let values = crate::avrdude::Avrdude::parse_fuse_values(out, &Self::FUSE_TYPES);
                 if values.is_empty() {
                     self.log.push_str("\nFailed to read fuse/lock values.\n");
                     return;
@@ -443,7 +629,11 @@ impl App {
                 for (i, (_, v)) in values.into_iter().enumerate() {
                     // avrdude prints e.g. "0x2f"; normalize to "0x" + 2 uppercase
                     // digits (original: Form1.Avrdude_OnReadFuseLock).
-                    let hex = v.trim().strip_prefix("0x").unwrap_or(v.trim()).to_uppercase();
+                    let hex = v
+                        .trim()
+                        .strip_prefix("0x")
+                        .unwrap_or(v.trim())
+                        .to_uppercase();
                     self.fuse_hex[i] = if u8::from_str_radix(&hex, 16).is_ok() {
                         format!("0x{}", hex)
                     } else {

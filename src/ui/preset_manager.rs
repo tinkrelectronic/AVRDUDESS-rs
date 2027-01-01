@@ -11,15 +11,13 @@
 // (at your option) any later version.
 
 // ---------------------------------------------------------------------
-    // Preset Manager (FormPresetManager port)
-    // ---------------------------------------------------------------------
-use crate::config::{PresetData, Presets};
+// Preset Manager (FormPresetManager port)
+// ---------------------------------------------------------------------
 use super::{App, OPS};
 use crate::avrdude::FILE_FORMATS;
-
+use crate::config::{PresetData, Presets};
 
 impl App {
-
     /// Start the "Save new preset..." flow: prompt for a name inline.
     fn pm_start_new(&mut self) {
         self.pm_prompt = Some(PmPrompt::NewName(String::new()));
@@ -31,7 +29,12 @@ impl App {
             self.log.push_str("\nSelect a preset first.\n");
             return;
         };
-        let name = self.presets.items().get(idx).map(|p| p.name.clone()).unwrap_or_default();
+        let name = self
+            .presets
+            .items()
+            .get(idx)
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
         self.pm_prompt = Some(PmPrompt::Rename(idx, name));
     }
 
@@ -42,7 +45,12 @@ impl App {
             self.log.push_str("\nSelect a preset first.\n");
             return;
         };
-        let name = self.presets.items().get(idx).map(|p| p.name.clone()).unwrap_or_default();
+        let name = self
+            .presets
+            .items()
+            .get(idx)
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
         if name == "Default" {
             self.log.push_str("\nCan't overwrite 'Default'.\n");
             return;
@@ -56,7 +64,11 @@ impl App {
     /// Ask for confirmation before deleting all checked presets (except
     /// "Default") from the export checklist.
     fn pm_start_delete(&mut self) {
-        let to_delete: Vec<usize> = self.presets.items().iter().enumerate()
+        let to_delete: Vec<usize> = self
+            .presets
+            .items()
+            .iter()
+            .enumerate()
             .filter(|(_, p)| self.pm_checked.contains(p.name.as_str()) && p.name != "Default")
             .map(|(i, _)| i)
             .collect();
@@ -72,7 +84,9 @@ impl App {
 
     /// Execute a confirmed prompt action.
     fn pm_confirm(&mut self) {
-        let Some(prompt) = self.pm_prompt.take() else { return; };
+        let Some(prompt) = self.pm_prompt.take() else {
+            return;
+        };
         match prompt {
             PmPrompt::NewName(name) => self.pm_do_new(name),
             PmPrompt::Rename(idx, name) => self.pm_do_rename(idx, name),
@@ -113,8 +127,12 @@ impl App {
         preset.name = name.clone();
         self.presets.add(preset);
         match self.presets.save() {
-            Ok(()) => self.log.push_str(&format!("\nSaved new preset '{}'.\n", name)),
-            Err(e) => self.log.push_str(&format!("\nFailed to save presets: {}\n", e)),
+            Ok(()) => self
+                .log
+                .push_str(&format!("\nSaved new preset '{}'.\n", name)),
+            Err(e) => self
+                .log
+                .push_str(&format!("\nFailed to save presets: {}\n", e)),
         }
         self.pm_selected = self.presets.items().iter().position(|p| p.name == name);
     }
@@ -133,7 +151,9 @@ impl App {
             return;
         }
 
-        let Some(old_name) = self.presets.items().get(idx).map(|p| p.name.clone()) else { return; };
+        let Some(old_name) = self.presets.items().get(idx).map(|p| p.name.clone()) else {
+            return;
+        };
         if name == old_name {
             // No change (FormPresetManager returns silently in this case).
             return;
@@ -151,14 +171,20 @@ impl App {
             }
         }
         match self.presets.save() {
-            Ok(()) => self.log.push_str(&format!("\nRenamed preset '{}' to '{}'.\n", old_name, name)),
-            Err(e) => self.log.push_str(&format!("\nFailed to save presets: {}\n", e)),
+            Ok(()) => self
+                .log
+                .push_str(&format!("\nRenamed preset '{}' to '{}'.\n", old_name, name)),
+            Err(e) => self
+                .log
+                .push_str(&format!("\nFailed to save presets: {}\n", e)),
         }
     }
 
     /// Overwrite the preset at `idx` with the current settings (keeping its name).
     fn pm_do_overwrite(&mut self, idx: usize) {
-        let Some(stored) = self.presets.items().get(idx) else { return; };
+        let Some(stored) = self.presets.items().get(idx) else {
+            return;
+        };
         let name = stored.name.clone();
 
         // Capture current settings under the preset's own name.
@@ -167,8 +193,12 @@ impl App {
             *p = preset;
         }
         match self.presets.save() {
-            Ok(()) => self.log.push_str(&format!("\nOverwrote preset '{}'.\n", name)),
-            Err(e) => self.log.push_str(&format!("\nFailed to save presets: {}\n", e)),
+            Ok(()) => self
+                .log
+                .push_str(&format!("\nOverwrote preset '{}'.\n", name)),
+            Err(e) => self
+                .log
+                .push_str(&format!("\nFailed to save presets: {}\n", e)),
         }
     }
 
@@ -182,14 +212,26 @@ impl App {
             self.presets.remove(idx);
         }
         match self.presets.save() {
-            Ok(()) => self.log.push_str(&format!("\nDeleted {} preset(s).\n", count)),
-            Err(e) => self.log.push_str(&format!("\nFailed to save presets: {}\n", e)),
+            Ok(()) => self
+                .log
+                .push_str(&format!("\nDeleted {} preset(s).\n", count)),
+            Err(e) => self
+                .log
+                .push_str(&format!("\nFailed to save presets: {}\n", e)),
         }
         // Drop checked names that no longer exist.
-        let names: std::collections::HashSet<String> = self.presets.items().iter()
-            .map(|p| p.name.clone()).collect();
+        let names: std::collections::HashSet<String> = self
+            .presets
+            .items()
+            .iter()
+            .map(|p| p.name.clone())
+            .collect();
         self.pm_checked.retain(|name| names.contains(name));
-        self.pm_selected = if self.presets.items().is_empty() { None } else { Some(0) };
+        self.pm_selected = if self.presets.items().is_empty() {
+            None
+        } else {
+            Some(0)
+        };
     }
 
     /// Export only the checked presets to a user-chosen file.
@@ -202,7 +244,10 @@ impl App {
             return;
         };
 
-        let selected: Vec<PresetData> = self.presets.items().iter()
+        let selected: Vec<PresetData> = self
+            .presets
+            .items()
+            .iter()
             .filter(|p| self.pm_checked.contains(p.name.as_str()))
             .cloned()
             .collect();
@@ -227,9 +272,10 @@ impl App {
     }
 
     // Preset Manager window (FormPresetManager port). The window holds a
-        // mutable borrow of `preset_manager_open`, so actions are deferred
-        // until after it is shown.
-         pub(super) fn show_preset_manager_window(&mut self, ctx: &egui::Context) { if self.preset_manager_open {
+    // mutable borrow of `preset_manager_open`, so actions are deferred
+    // until after it is shown.
+    pub(super) fn show_preset_manager_window(&mut self, ctx: &egui::Context) {
+        if self.preset_manager_open {
             let mut action: Option<PmWindowAction> = None;
 
             egui::Window::new("Preset Manager")
@@ -239,17 +285,26 @@ impl App {
                 .show(ctx, |ui| {
                     // Preset selector (target for Rename/Overwrite). Blank until a
                     // preset is picked, like the original's SelectedIndex = -1.
-                    let preset_names: Vec<String> = self.presets.items().iter()
-                        .map(|p| p.name.clone()).collect();
+                    let preset_names: Vec<String> = self
+                        .presets
+                        .items()
+                        .iter()
+                        .map(|p| p.name.clone())
+                        .collect();
                     egui::ComboBox::from_id_salt("pm_preset")
-                        .selected_text(self.pm_selected
-                            .and_then(|i| preset_names.get(i))
-                            .cloned()
-                            .unwrap_or_default())
+                        .selected_text(
+                            self.pm_selected
+                                .and_then(|i| preset_names.get(i))
+                                .cloned()
+                                .unwrap_or_default(),
+                        )
                         .width(ui.available_width())
                         .show_ui(ui, |ui| {
                             for (idx, item) in preset_names.iter().enumerate() {
-                                if ui.selectable_label(self.pm_selected == Some(idx), item).clicked() {
+                                if ui
+                                    .selectable_label(self.pm_selected == Some(idx), item)
+                                    .clicked()
+                                {
                                     self.pm_selected = Some(idx);
                                 }
                             }
@@ -257,10 +312,16 @@ impl App {
 
                     // Rename/Overwrite on the left, Save new preset... on the right.
                     ui.horizontal(|ui| {
-                        if ui.button("Rename").clicked() { action = Some(PmWindowAction::StartRename); }
-                        if ui.button("Overwrite").clicked() { action = Some(PmWindowAction::StartOverwrite); }
+                        if ui.button("Rename").clicked() {
+                            action = Some(PmWindowAction::StartRename);
+                        }
+                        if ui.button("Overwrite").clicked() {
+                            action = Some(PmWindowAction::StartOverwrite);
+                        }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Save new preset...").clicked() { action = Some(PmWindowAction::StartNew); }
+                            if ui.button("Save new preset...").clicked() {
+                                action = Some(PmWindowAction::StartNew);
+                            }
                         });
                     });
 
@@ -284,8 +345,12 @@ impl App {
                             PmPrompt::Confirm(msg, _) => {
                                 ui.horizontal(|ui| {
                                     ui.label(msg.as_str());
-                                    if ui.button("Yes").clicked() { action = Some(PmWindowAction::ConfirmYes); }
-                                    if ui.button("No").clicked() { action = Some(PmWindowAction::CancelPrompt); }
+                                    if ui.button("Yes").clicked() {
+                                        action = Some(PmWindowAction::ConfirmYes);
+                                    }
+                                    if ui.button("No").clicked() {
+                                        action = Some(PmWindowAction::CancelPrompt);
+                                    }
                                 });
                             }
                         }
@@ -319,15 +384,26 @@ impl App {
                             });
 
                         ui.horizontal(|ui| {
-                            if ui.button("Export").clicked() { action = Some(PmWindowAction::DoExport); }
-                            if ui.button("Import").clicked() { action = Some(PmWindowAction::DoImport); }
-                            if ui.button("Delete").clicked() { action = Some(PmWindowAction::StartDelete); }
+                            if ui.button("Export").clicked() {
+                                action = Some(PmWindowAction::DoExport);
+                            }
+                            if ui.button("Import").clicked() {
+                                action = Some(PmWindowAction::DoImport);
+                            }
+                            if ui.button("Delete").clicked() {
+                                action = Some(PmWindowAction::StartDelete);
+                            }
                         });
                     });
 
                     // Full-width Close button at the bottom.
-                    if ui.add_sized([ui.available_width(), ui.spacing().interact_size.y],
-                            egui::Button::new("Close")).clicked() {
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), ui.spacing().interact_size.y],
+                            egui::Button::new("Close"),
+                        )
+                        .clicked()
+                    {
                         action = Some(PmWindowAction::Close);
                     }
                 });
@@ -338,13 +414,11 @@ impl App {
                 Some(PmWindowAction::StartRename) => self.pm_start_rename(),
                 Some(PmWindowAction::StartOverwrite) => self.pm_start_overwrite(),
                 Some(PmWindowAction::StartDelete) => self.pm_start_delete(),
-                Some(PmWindowAction::SubmitPrompt(name)) => {
-                    match self.pm_prompt.take() {
-                        Some(PmPrompt::NewName(_)) => self.pm_do_new(name),
-                        Some(PmPrompt::Rename(idx, _)) => self.pm_do_rename(idx, name),
-                        _ => {}
-                    }
-                }
+                Some(PmWindowAction::SubmitPrompt(name)) => match self.pm_prompt.take() {
+                    Some(PmPrompt::NewName(_)) => self.pm_do_new(name),
+                    Some(PmPrompt::Rename(idx, _)) => self.pm_do_rename(idx, name),
+                    _ => {}
+                },
                 Some(PmWindowAction::ConfirmYes) => self.pm_confirm(),
                 Some(PmWindowAction::CancelPrompt) => self.pm_cancel(),
                 Some(PmWindowAction::DoImport) => self.pm_import(),
@@ -354,16 +428,23 @@ impl App {
             }
         }
     }
-     /// Build a `PresetData` capturing the current UI state under `name`.
+    /// Build a `PresetData` capturing the current UI state under `name`.
     /// Selections are mapped back from filtered display indices to real IDs.
     pub(super) fn current_preset_data(&self, name: &str) -> PresetData {
-        let mcu_id = self.visible_mcus()
-            .get(self.mcu_idx.unwrap_or(0)).map(|m| m.id().to_string())
+        let mcu_id = self
+            .visible_mcus()
+            .get(self.mcu_idx.unwrap_or(0))
+            .map(|m| m.id().to_string())
             .unwrap_or_default();
-        let prog_id = self.visible_programmers()
-            .get(self.programmer_idx.unwrap_or(0)).map(|p| p.id().to_string())
+        let prog_id = self
+            .visible_programmers()
+            .get(self.programmer_idx.unwrap_or(0))
+            .map(|p| p.id().to_string())
             .unwrap_or_default();
-        let port = self.port_idx.and_then(|i| self.ports.get(i)).cloned()
+        let port = self
+            .port_idx
+            .and_then(|i| self.ports.get(i))
+            .cloned()
             .unwrap_or_default();
 
         let mut preset = PresetData::new(name);
@@ -404,18 +485,24 @@ impl App {
         };
         // Start from a fresh default and copy the preset's fields in, so any
         // fields added later keep their defaults instead of stale values.
-        let Some(stored) = self.presets.items().get(idx) else { return; };
+        let Some(stored) = self.presets.items().get(idx) else {
+            return;
+        };
         let mut preset = PresetData::default();
         preset.copy_from(stored);
 
         // Programmer / MCU by ID (indices refer to the filtered lists).
         if !preset.programmer.is_empty() {
-            self.programmer_idx = self.visible_programmers()
-                .iter().position(|p| p.id() == preset.programmer);
+            self.programmer_idx = self
+                .visible_programmers()
+                .iter()
+                .position(|p| p.id() == preset.programmer);
         }
         if !preset.mcu.is_empty() {
-            self.mcu_idx = self.visible_mcus()
-                .iter().position(|m| m.id() == preset.mcu);
+            self.mcu_idx = self
+                .visible_mcus()
+                .iter()
+                .position(|m| m.id() == preset.mcu);
         }
         if !preset.port.is_empty() {
             self.port_idx = self.ports.iter().position(|p| *p == preset.port);
@@ -426,12 +513,32 @@ impl App {
         self.bitclock = preset.bitclock.clone();
 
         // File paths and operations/formats.
-        self.flash_file = if preset.flash_file.is_empty() { None } else { Some(preset.flash_file) };
-        self.eeprom_file = if preset.eeprom_file.is_empty() { None } else { Some(preset.eeprom_file) };
-        self.flash_op_idx = OPS.iter().position(|&(_, f)| f == preset.flash_op).unwrap_or(0);
-        self.eeprom_op_idx = OPS.iter().position(|&(_, f)| f == preset.eeprom_op).unwrap_or(0);
-        self.flash_fmt_idx = FILE_FORMATS.iter().position(|f| f.ext == preset.flash_format).unwrap_or(0);
-        self.eeprom_fmt_idx = FILE_FORMATS.iter().position(|f| f.ext == preset.eeprom_format).unwrap_or(0);
+        self.flash_file = if preset.flash_file.is_empty() {
+            None
+        } else {
+            Some(preset.flash_file)
+        };
+        self.eeprom_file = if preset.eeprom_file.is_empty() {
+            None
+        } else {
+            Some(preset.eeprom_file)
+        };
+        self.flash_op_idx = OPS
+            .iter()
+            .position(|&(_, f)| f == preset.flash_op)
+            .unwrap_or(0);
+        self.eeprom_op_idx = OPS
+            .iter()
+            .position(|&(_, f)| f == preset.eeprom_op)
+            .unwrap_or(0);
+        self.flash_fmt_idx = FILE_FORMATS
+            .iter()
+            .position(|f| f.ext == preset.flash_format)
+            .unwrap_or(0);
+        self.eeprom_fmt_idx = FILE_FORMATS
+            .iter()
+            .position(|f| f.ext == preset.eeprom_format)
+            .unwrap_or(0);
 
         // Option flags + extra args (original: loadPresetData restores them).
         self.opt_force = preset.force;
@@ -441,7 +548,8 @@ impl App {
         self.opt_do_not_write = preset.do_not_write;
         self.additional_args = preset.additional.clone();
 
-        self.log.push_str(&format!("\nLoaded preset '{}'.\n", preset.name));
+        self.log
+            .push_str(&format!("\nLoaded preset '{}'.\n", preset.name));
     }
 
     /// Import presets from a user-chosen file (FormPresetManager import).
@@ -482,7 +590,9 @@ impl App {
 
         match self.presets.save() {
             Ok(()) => self.log.push_str("\nImport complete.\n"),
-            Err(e) => self.log.push_str(&format!("\nFailed to save presets: {}\n", e)),
+            Err(e) => self
+                .log
+                .push_str(&format!("\nFailed to save presets: {}\n", e)),
         }
     }
 
@@ -499,10 +609,9 @@ impl App {
             self.config.data.previous_settings = PresetData::default();
         }
     }
-
 }
 
-        /// Inline prompt shown inside the preset manager window, replacing the
+/// Inline prompt shown inside the preset manager window, replacing the
 /// original modal text-input and confirmation dialogs.
 #[derive(Clone)]
 pub enum PmPrompt {

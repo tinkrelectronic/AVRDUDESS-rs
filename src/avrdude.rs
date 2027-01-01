@@ -18,12 +18,12 @@
 // the UI wires the entry points up.
 #![allow(dead_code)]
 
+use std::io::Read;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use std::io::{Read};
 /// The kind of avrdude task a background process is running. Sent with the
 /// `Finished` event so the UI can react to each task type (e.g. parse the
 /// signature after DetectMcu) without blocking the UI thread.
@@ -88,13 +88,34 @@ pub struct FileFormat {
 }
 
 pub const FILE_FORMATS: &[FileFormat] = &[
-    FileFormat { ext: "a", name: "_FILEFMT_AUTO" },
-    FileFormat { ext: "i", name: "_FILEFMT_HEX" },
-    FileFormat { ext: "s", name: "_FILEFMT_SREC" },
-    FileFormat { ext: "r", name: "_FILEFMT_BIN" },
-    FileFormat { ext: "d", name: "_FILEFMT_DECR" },
-    FileFormat { ext: "h", name: "_FILEFMT_HEXR" },
-    FileFormat { ext: "b", name: "_FILEFMT_BINR" },
+    FileFormat {
+        ext: "a",
+        name: "_FILEFMT_AUTO",
+    },
+    FileFormat {
+        ext: "i",
+        name: "_FILEFMT_HEX",
+    },
+    FileFormat {
+        ext: "s",
+        name: "_FILEFMT_SREC",
+    },
+    FileFormat {
+        ext: "r",
+        name: "_FILEFMT_BIN",
+    },
+    FileFormat {
+        ext: "d",
+        name: "_FILEFMT_DECR",
+    },
+    FileFormat {
+        ext: "h",
+        name: "_FILEFMT_HEXR",
+    },
+    FileFormat {
+        ext: "b",
+        name: "_FILEFMT_BINR",
+    },
 ];
 
 /// A selectable USBasp bit clock. `bit_clock` is the `-B` value in
@@ -107,19 +128,71 @@ pub struct UsbAspFreq {
 
 /// USBasp frequencies, in order from highest to lowest.
 pub const USBASP_FREQS: &[UsbAspFreq] = &[
-    UsbAspFreq { name: "Default (375 KHz)", bit_clock: None, freq: 375_000 },
-    UsbAspFreq { name: "1.5 MHz (0.66)", bit_clock: Some("0.66"), freq: 1_500_000 },
-    UsbAspFreq { name: "750 KHz (1.33)", bit_clock: Some("1.33"), freq: 750_000 },
-    UsbAspFreq { name: "375 KHz (2.66)", bit_clock: Some("2.66"), freq: 375_000 },
-    UsbAspFreq { name: "187.5 KHz (5.33)", bit_clock: Some("5.33"), freq: 187_500 },
-    UsbAspFreq { name: "93.75 KHz (10.66)", bit_clock: Some("10.66"), freq: 93_750 },
-    UsbAspFreq { name: "32 KHz (31.25)", bit_clock: Some("31.25"), freq: 32_000 },
-    UsbAspFreq { name: "16 KHz (62.5)", bit_clock: Some("62.5"), freq: 16_000 },
-    UsbAspFreq { name: "8 KHz (125)", bit_clock: Some("125"), freq: 8_000 },
-    UsbAspFreq { name: "4 KHz (250)", bit_clock: Some("250"), freq: 4_000 },
-    UsbAspFreq { name: "2 KHz (500)", bit_clock: Some("500"), freq: 2_000 },
-    UsbAspFreq { name: "1 KHz (1000)", bit_clock: Some("1000"), freq: 1_000 },
-    UsbAspFreq { name: "500 Hz (2000)", bit_clock: Some("2000"), freq: 500 },
+    UsbAspFreq {
+        name: "Default (375 KHz)",
+        bit_clock: None,
+        freq: 375_000,
+    },
+    UsbAspFreq {
+        name: "1.5 MHz (0.66)",
+        bit_clock: Some("0.66"),
+        freq: 1_500_000,
+    },
+    UsbAspFreq {
+        name: "750 KHz (1.33)",
+        bit_clock: Some("1.33"),
+        freq: 750_000,
+    },
+    UsbAspFreq {
+        name: "375 KHz (2.66)",
+        bit_clock: Some("2.66"),
+        freq: 375_000,
+    },
+    UsbAspFreq {
+        name: "187.5 KHz (5.33)",
+        bit_clock: Some("5.33"),
+        freq: 187_500,
+    },
+    UsbAspFreq {
+        name: "93.75 KHz (10.66)",
+        bit_clock: Some("10.66"),
+        freq: 93_750,
+    },
+    UsbAspFreq {
+        name: "32 KHz (31.25)",
+        bit_clock: Some("31.25"),
+        freq: 32_000,
+    },
+    UsbAspFreq {
+        name: "16 KHz (62.5)",
+        bit_clock: Some("62.5"),
+        freq: 16_000,
+    },
+    UsbAspFreq {
+        name: "8 KHz (125)",
+        bit_clock: Some("125"),
+        freq: 8_000,
+    },
+    UsbAspFreq {
+        name: "4 KHz (250)",
+        bit_clock: Some("250"),
+        freq: 4_000,
+    },
+    UsbAspFreq {
+        name: "2 KHz (500)",
+        bit_clock: Some("500"),
+        freq: 2_000,
+    },
+    UsbAspFreq {
+        name: "1 KHz (1000)",
+        bit_clock: Some("1000"),
+        freq: 1_000,
+    },
+    UsbAspFreq {
+        name: "500 Hz (2000)",
+        bit_clock: Some("2000"),
+        freq: 500,
+    },
 ];
 
 /// Enumerate selectable avrdude ports for the current platform, sorted
@@ -187,8 +260,11 @@ fn platform_ports() -> Vec<String> {
 /// e.g., a Bluetooth serial proxy).
 #[cfg(target_os = "macos")]
 fn is_usb_serial(name: &str) -> bool {
-    !name.contains("bluetooth") && (name.contains("usb") || name.contains("slab")
-        || name.contains("ftdi") || name.contains("wchusb"))
+    !name.contains("bluetooth")
+        && (name.contains("usb")
+            || name.contains("slab")
+            || name.contains("ftdi")
+            || name.contains("wchusb"))
 }
 
 /// Windows: enumerate COM ports with `reg.exe`. Two sources are merged so a stale or empty device map can't
@@ -261,9 +337,7 @@ fn platform_ports() -> Vec<String> {
 /// True for a bare `COM<n>` port name (e.g. "COM1", "COM23").
 #[cfg(target_os = "windows")]
 fn is_com_name(name: &str) -> bool {
-    name.len() > 3
-        && name.starts_with("COM")
-        && name[3..].chars().all(|c| c.is_ascii_digit())
+    name.len() > 3 && name.starts_with("COM") && name[3..].chars().all(|c| c.is_ascii_digit())
 }
 
 /// Platform-specific avrdude.conf locations to try, in order, when no
@@ -319,7 +393,11 @@ fn default_conf_candidates(binary: &str) -> Vec<std::path::PathBuf> {
     // 3. Common install locations (Pololo/WinAVR-style layouts).
     for base in ["ProgramFiles", "ProgramW6432", "LocalAppData"] {
         if let Ok(dir) = std::env::var(base) {
-            candidates.push(std::path::Path::new(&dir).join("avrdude").join("avrdude.conf"));
+            candidates.push(
+                std::path::Path::new(&dir)
+                    .join("avrdude")
+                    .join("avrdude.conf"),
+            );
         }
     }
 
@@ -354,9 +432,14 @@ impl Part {
     fn new(id: &str, desc: &str, parent_id: Option<String>) -> Self {
         let id = id.to_string();
         let desc = desc.to_string();
-        let ignore = id.starts_with('.')
-            || desc.to_lowercase().starts_with("deprecated");
-        Self { id, desc, ignore, parent_id, parent_idx: None }
+        let ignore = id.starts_with('.') || desc.to_lowercase().starts_with("deprecated");
+        Self {
+            id,
+            desc,
+            ignore,
+            parent_id,
+            parent_idx: None,
+        }
     }
 }
 
@@ -367,13 +450,21 @@ trait HasPart {
 }
 
 impl HasPart for Programmer {
-    fn part_ref(&self) -> &Part { &self.part }
-    fn part_mut(&mut self) -> &mut Part { &mut self.part }
+    fn part_ref(&self) -> &Part {
+        &self.part
+    }
+    fn part_mut(&mut self) -> &mut Part {
+        &mut self.part
+    }
 }
 
 impl HasPart for Mcu {
-    fn part_ref(&self) -> &Part { &self.part }
-    fn part_mut(&mut self) -> &mut Part { &mut self.part }
+    fn part_ref(&self) -> &Part {
+        &self.part
+    }
+    fn part_mut(&mut self) -> &mut Part {
+        &mut self.part
+    }
 }
 
 /// An avrdude programmer.
@@ -554,9 +645,7 @@ pub enum ProcessEvent {
 /// flashes a console window for every run.
 fn new_command(binary: &str, args: &[String]) -> Command {
     let mut cmd = Command::new(binary);
-    cmd.args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -687,13 +776,17 @@ impl Avrdude {
         // like AVRDUDESS; fall back to the id when descriptions tie. The sort
         // keys are precomputed because `desc()` borrows the list while the
         // sorted result is assigned back to it.
-        let keys: Vec<(String, String)> = self.programmers.iter()
+        let keys: Vec<(String, String)> = self
+            .programmers
+            .iter()
             .map(|p| (p.desc(&self.programmers).to_lowercase(), p.id().to_string()))
             .collect();
         // Compare (lowercased desc, id) tuples: description first, id as the
         // tie-breaker. Ids are unique, so this is a total order.
-        let mut keyed: Vec<((String, String), Programmer)> =
-            keys.into_iter().zip(std::mem::take(&mut self.programmers).into_iter()).collect();
+        let mut keyed: Vec<((String, String), Programmer)> = keys
+            .into_iter()
+            .zip(std::mem::take(&mut self.programmers).into_iter())
+            .collect();
         keyed.sort_by(|a, b| a.0.cmp(&b.0));
         self.programmers = keyed.into_iter().map(|(_, p)| p).collect();
         Self::resolve_parent_indices(&mut self.programmers);
@@ -711,14 +804,15 @@ impl Avrdude {
     /// the current positions in `items`. Parts with a missing or unknown
     /// parent id end up with `parent_idx = None`.
     fn resolve_parent_indices<T: HasPart>(items: &mut [T]) {
-        let mut index: std::collections::HashMap<String, usize> =
-            std::collections::HashMap::new();
+        let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for (i, item) in items.iter().enumerate() {
             index.insert(item.part_ref().id.clone(), i);
         }
         for item in items.iter_mut() {
             let part = item.part_mut();
-            part.parent_idx = part.parent_id.as_ref()
+            part.parent_idx = part
+                .parent_id
+                .as_ref()
                 .and_then(|pid| index.get(pid).copied());
         }
     }
@@ -743,9 +837,7 @@ impl Avrdude {
     fn run_sync(&self, args: &str) -> Option<ProcessOutput> {
         let argv = self.build_args(args);
         let start = Instant::now();
-        let output = new_command(&self.binary, &argv)
-            .output()
-            .ok()?;
+        let output = new_command(&self.binary, &argv).output().ok()?;
         Some(ProcessOutput {
             exit_code: output.status.code().unwrap_or(-1),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -815,7 +907,6 @@ impl Avrdude {
             None
         };
 
-
         // Collect stdout in its own thread.
         let stdout_thread = thread::spawn(move || {
             let mut s = String::new();
@@ -853,12 +944,15 @@ impl Avrdude {
                 None => String::new(),
             };
 
-            let _ = tx.send(ProcessEvent::Finished(kind, ProcessOutput {
-                exit_code: status.code().unwrap_or(-1),
-                stdout: stdout_str,
-                stderr: stderr_str,
-                duration: start.elapsed(),
-            }));
+            let _ = tx.send(ProcessEvent::Finished(
+                kind,
+                ProcessOutput {
+                    exit_code: status.code().unwrap_or(-1),
+                    stdout: stdout_str,
+                    stderr: stderr_str,
+                    duration: start.elapsed(),
+                },
+            ));
         });
 
         true
@@ -926,7 +1020,10 @@ impl Avrdude {
     /// skipped (e.g. efuse on ATmega8) are simply absent so the caller keeps
     /// their current UI value for them. Pure function over the output (used
     /// by the non-blocking completion handler).
-    pub fn parse_fuse_values(output: &ProcessOutput, types: &[FuseLockType]) -> Vec<(FuseLockType, String)> {
+    pub fn parse_fuse_values(
+        output: &ProcessOutput,
+        types: &[FuseLockType],
+    ) -> Vec<(FuseLockType, String)> {
         let log = output.clean_log();
         if log.contains("error") || log.contains("fail") {
             return Vec::new();
@@ -949,7 +1046,8 @@ impl Avrdude {
         // efuse:... as memory not defined for part ATmega8") so the remaining
         // values stay aligned with their types.
         let stderr = output.stderr.to_lowercase();
-        let mapped: Vec<FuseLockType> = types.iter()
+        let mapped: Vec<FuseLockType> = types
+            .iter()
             .filter(|t| !stderr.contains(&format!("skipping -u {}", t.description())))
             .copied()
             .collect();
@@ -981,10 +1079,7 @@ impl Avrdude {
         }
 
         if self.programmers.is_empty() && self.mcus.is_empty() {
-            return format!(
-                "Nothing was found in config file {}",
-                base_name(&conf_path)
-            );
+            return format!("Nothing was found in config file {}", base_name(&conf_path));
         }
 
         // Counts of non-deprecated parts, like the original's
@@ -1006,8 +1101,8 @@ fn base_name(path: &str) -> String {
 
 /// Parse an avrdude.conf file, returning programmers and MCUs.
 pub fn parse_conf(path: &str) -> Result<(Vec<Programmer>, Vec<Mcu>), String> {
-    let content = std::fs::read_to_string(path)
-        .map_err(|e| format!("failed to read {}: {}", path, e))?;
+    let content =
+        std::fs::read_to_string(path).map_err(|e| format!("failed to read {}: {}", path, e))?;
 
     if content.len() > 10 * 1024 * 1024 {
         return Err(format!("config file is too large (>10 MB)"));
@@ -1152,9 +1247,16 @@ fn save_part(
         // an unquoted value, which is used as-is below.
         for sub_id in ids {
             save_part(
-                programmers, mcus,
-                is_programmer, parent_id, &Some(sub_id), desc, signature,
-                flash, eeprom, memory_types,
+                programmers,
+                mcus,
+                is_programmer,
+                parent_id,
+                &Some(sub_id),
+                desc,
+                signature,
+                flash,
+                eeprom,
+                memory_types,
             );
         }
         return;
@@ -1281,9 +1383,7 @@ fn split_args(input: &str) -> Vec<String> {
 /// Returns None if the binary fails or the output can't be parsed.
 pub fn avr_size(binary: &str, file: &str) -> Option<i32> {
     let args = vec![file.to_string()];
-    let output = new_command(binary, &args)
-        .output()
-        .ok()?;
+    let output = new_command(binary, &args).output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -1344,7 +1444,9 @@ programmer
 
         assert_eq!(ids, vec!["pickit_basic", "pickit_basic_mplab", "dryrun"]);
         // No garbage entries (the old bug produced ids like ", ").
-        assert!(programmers.iter().all(|p| !p.id().contains(',') && !p.id().contains('"')));
+        assert!(programmers
+            .iter()
+            .all(|p| !p.id().contains(',') && !p.id().contains('"')));
 
         std::fs::remove_file(&path).ok();
     }
@@ -1363,19 +1465,27 @@ programmer
                      Processing -U efuse:r:-:h\nWarning: skipping -U efuse:... \
                      as memory not defined for part ATmega8\n\
                      Processing -U lock:r:-:h\nReading lock memory ...\n\
-                     Avrdude done.  Thank you.\n".to_string(),
+                     Avrdude done.  Thank you.\n"
+                .to_string(),
             duration: std::time::Duration::ZERO,
         };
-        let types = [FuseLockType::Lfuse, FuseLockType::Hfuse,
-                      FuseLockType::Efuse, FuseLockType::Lock];
+        let types = [
+            FuseLockType::Lfuse,
+            FuseLockType::Hfuse,
+            FuseLockType::Efuse,
+            FuseLockType::Lock,
+        ];
 
         let values = Avrdude::parse_fuse_values(&output, &types);
 
-        assert_eq!(values, vec![
-            (FuseLockType::Lfuse, "0xe1".to_string()),
-            (FuseLockType::Hfuse, "0xd9".to_string()),
-            (FuseLockType::Lock, "0xff".to_string()),
-        ]);
+        assert_eq!(
+            values,
+            vec![
+                (FuseLockType::Lfuse, "0xe1".to_string()),
+                (FuseLockType::Hfuse, "0xd9".to_string()),
+                (FuseLockType::Lock, "0xff".to_string()),
+            ]
+        );
         // Efuse must not be mapped to lock's value.
         assert!(!values.iter().any(|(t, _)| *t == FuseLockType::Efuse));
     }
@@ -1388,8 +1498,12 @@ programmer
             stderr: String::new(),
             duration: std::time::Duration::ZERO,
         };
-        let types = [FuseLockType::Lfuse, FuseLockType::Hfuse,
-                      FuseLockType::Efuse, FuseLockType::Lock];
+        let types = [
+            FuseLockType::Lfuse,
+            FuseLockType::Hfuse,
+            FuseLockType::Efuse,
+            FuseLockType::Lock,
+        ];
 
         let values = Avrdude::parse_fuse_values(&output, &types);
 
@@ -1437,8 +1551,13 @@ part # base
         for m in &mcus {
             if let Some(pid) = &m.part.parent_id {
                 let expected = mcus.iter().position(|o| o.id() == pid.as_str());
-                assert_eq!(m.part.parent_idx, expected,
-                    "parent of {} did not resolve to {}", m.id(), pid);
+                assert_eq!(
+                    m.part.parent_idx,
+                    expected,
+                    "parent of {} did not resolve to {}",
+                    m.id(),
+                    pid
+                );
             }
         }
 

@@ -131,8 +131,8 @@ pub struct FusesList {
 impl FusesList {
     /// Parse bits.xml content directly (used for tests and custom files).
     pub fn from_xml(xml: &str) -> Result<Self, String> {
-        let bits: FuseBitsXml = de::from_str(xml)
-            .map_err(|e| format!("failed to parse bits.xml: {}", e))?;
+        let bits: FuseBitsXml =
+            de::from_str(xml).map_err(|e| format!("failed to parse bits.xml: {}", e))?;
 
         let mut items = HashMap::with_capacity(bits.mcus.len());
         for m in &bits.mcus {
@@ -161,10 +161,7 @@ impl FusesList {
     /// Mirrors the C# fallback in FormFuseSelector: unsupported MCUs get
     /// `new FuseBitNames()` (all placeholders).
     pub fn bit_names(&self, signature: &str) -> FuseBitNames {
-        self.items
-            .get(signature)
-            .cloned()
-            .unwrap_or_default()
+        self.items.get(signature).cloned().unwrap_or_default()
     }
 }
 
@@ -175,7 +172,9 @@ pub fn fuses_list() -> &'static FusesList {
         Ok(fl) => fl,
         Err(e) => {
             eprintln!("failed to load embedded bits.xml: {}", e);
-            FusesList { items: HashMap::new() }
+            FusesList {
+                items: HashMap::new(),
+            }
         }
     })
 }
@@ -188,7 +187,10 @@ pub fn fuses_list() -> &'static FusesList {
 ///
 /// Mirrors the C# `hex2binary`: unparseable values become `0xFF`.
 pub fn hex_to_binary(hex_value: &str) -> String {
-    let hex = hex_value.trim().strip_prefix("0x").unwrap_or(hex_value.trim());
+    let hex = hex_value
+        .trim()
+        .strip_prefix("0x")
+        .unwrap_or(hex_value.trim());
     let value = u8::from_str_radix(hex, 16).unwrap_or(0xFF);
     format!("{:08b}", value)
 }

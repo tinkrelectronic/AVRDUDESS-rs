@@ -10,8 +10,8 @@
 // the Free Software Foundation, either version 3 of the License, or
 // (at your option) any later version.
 
-use std::io::Read;
 use crate::avrdude::FILE_FORMATS;
+use std::io::Read;
 
 /// Render a labeled combo box over `items`, updating `selected` (an index
 /// into `items`). Shows "none" when nothing is selected.
@@ -41,7 +41,11 @@ pub(super) fn combo_row(
 
 /// Attach a hover tooltip when tool tips are enabled (original: ToolTips.Active).
 pub(super) fn tip(resp: egui::Response, on: bool, text: &str) -> egui::Response {
-    if on { resp.on_hover_text(text) } else { resp }
+    if on {
+        resp.on_hover_text(text)
+    } else {
+        resp
+    }
 }
 
 /// Parse a fuse/lock hex value ("FF", "0x2F", "0X2f", ...) into an 8-bit number.
@@ -94,15 +98,16 @@ pub(super) fn location_row(ui: &mut egui::Ui, label: &str, target: &mut String) 
                 );
             });
 
-        if ui.add_sized([75.0, 22.0], egui::Button::new("Browse...")).clicked() {
+        if ui
+            .add_sized([75.0, 22.0], egui::Button::new("Browse..."))
+            .clicked()
+        {
             if let Some(path) = rfd::FileDialog::new().pick_file() {
                 *target = path.to_string_lossy().into_owned();
             }
         }
     });
 }
-
-
 
 /// Compute the binary payload size of a firmware file in bytes:
 /// - Intel HEX (`.hex`): sum of the data lengths of all valid type-00 records.
@@ -111,7 +116,10 @@ pub(super) fn location_row(ui: &mut egui::Ui, label: &str, target: &mut String) 
 /// Returns 0 for an empty, unreadable or invalid file.
 pub(super) fn payload_size(path: &str) -> u64 {
     let mut bytes = Vec::new();
-    if std::fs::File::open(path).and_then(|mut f| f.read_to_end(&mut bytes)).is_err() {
+    if std::fs::File::open(path)
+        .and_then(|mut f| f.read_to_end(&mut bytes))
+        .is_err()
+    {
         return 0;
     }
 
@@ -120,7 +128,11 @@ pub(super) fn payload_size(path: &str) -> u64 {
     let first = text.lines().map(str::trim).find(|l| !l.is_empty());
     match first {
         Some(line) if line.starts_with(':') => intel_hex_payload(&bytes),
-        Some(line) if line.starts_with('S') && line.len() > 2 && line[1..].starts_with(|c: char| c.is_ascii_digit()) => {
+        Some(line)
+            if line.starts_with('S')
+                && line.len() > 2
+                && line[1..].starts_with(|c: char| c.is_ascii_digit()) =>
+        {
             srec_payload(&bytes)
         }
         _ => bytes.len() as u64,
@@ -143,13 +155,15 @@ pub(super) fn intel_hex_payload(bytes: &[u8]) -> u64 {
         }
         // Decode the record body after the leading ':' (count + address +
         // type + data + checksum): pair hex nibbles into bytes.
-        let nibbles: Vec<u8> = line.as_bytes()[1..].iter()
+        let nibbles: Vec<u8> = line.as_bytes()[1..]
+            .iter()
             .map(|&c| (c as char).to_digit(16).map(|d| d as u8).unwrap_or(u8::MAX))
             .collect();
         if nibbles.len() % 2 != 0 {
             return 0; // Odd number of hex digits.
         }
-        let raw: Vec<u8> = nibbles.chunks_exact(2)
+        let raw: Vec<u8> = nibbles
+            .chunks_exact(2)
             .map(|p| (p[0] << 4) | p[1])
             .collect();
         if raw.len() < 5 {
@@ -170,7 +184,11 @@ pub(super) fn intel_hex_payload(bytes: &[u8]) -> u64 {
             found_data = true;
         }
     }
-    if found_data { total } else { 0 }
+    if found_data {
+        total
+    } else {
+        0
+    }
 }
 
 /// Sum the data bytes of all valid Motorola S1/S2/S3 records.
@@ -202,13 +220,15 @@ pub(super) fn srec_payload(bytes: &[u8]) -> u64 {
         // Decode the record body (count + address + data + checksum);
         // 'S' and the type digit are not part of the hex payload. The slice
         // after "S1" holds the 2-char count field plus 2*count body chars.
-        let nibbles: Vec<u8> = line.as_bytes()[2..].iter()
+        let nibbles: Vec<u8> = line.as_bytes()[2..]
+            .iter()
             .map(|&c| (c as char).to_digit(16).map(|d| d as u8).unwrap_or(u8::MAX))
             .collect();
         if nibbles.len() != 2 * (count + 1) {
             return 0; // Non-hex characters in the record.
         }
-        let raw: Vec<u8> = nibbles.chunks_exact(2)
+        let raw: Vec<u8> = nibbles
+            .chunks_exact(2)
             .map(|p| (p[0] << 4) | p[1])
             .collect();
         // Checksum: sum of all bytes from the count field through the
@@ -229,7 +249,11 @@ pub(super) fn srec_payload(bytes: &[u8]) -> u64 {
             found_data = true;
         }
     }
-    if found_data { total } else { 0 }
+    if found_data {
+        total
+    } else {
+        0
+    }
 }
 
 /// Render a thin, full-width memory usage bar above a file path box
@@ -247,11 +271,13 @@ pub(super) fn storage_bar(ui: &mut egui::Ui, used: u64, total: i32) {
     } else {
         egui::Color32::LIGHT_BLUE
     };
-    ui.add(egui::ProgressBar::new(frac)
-        .desired_width(ui.available_width())
-        .desired_height(7.0)
-        .rounding(2.0)
-        .fill(color));
+    ui.add(
+        egui::ProgressBar::new(frac)
+            .desired_width(ui.available_width())
+            .desired_height(7.0)
+            .rounding(2.0)
+            .fill(color),
+    );
 }
 
 /// Return the base name of a path (Path.GetFileName in the original).
@@ -314,7 +340,10 @@ pub(super) fn hidden_parts_section(
             .show(ui, |ui| {
                 for (id, desc) in ids.iter().zip(descs.iter()) {
                     let mut checked = hidden.contains(id.as_str());
-                    if ui.checkbox(&mut checked, format!("{} ({})", id, desc)).changed() {
+                    if ui
+                        .checkbox(&mut checked, format!("{} ({})", id, desc))
+                        .changed()
+                    {
                         if checked {
                             hidden.insert(id.clone());
                         } else {
@@ -350,7 +379,10 @@ pub(super) fn fmt_combo(ui: &mut egui::Ui, id_salt: &str, fmt_idx: &mut usize) {
         .selected_text(fmt_label(&FILE_FORMATS[*fmt_idx]))
         .show_ui(ui, |ui| {
             for (idx, fmt) in FILE_FORMATS.iter().enumerate() {
-                if ui.selectable_label(*fmt_idx == idx, fmt_label(fmt)).clicked() {
+                if ui
+                    .selectable_label(*fmt_idx == idx, fmt_label(fmt))
+                    .clicked()
+                {
                     *fmt_idx = idx;
                 }
             }

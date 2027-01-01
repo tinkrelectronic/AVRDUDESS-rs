@@ -38,7 +38,8 @@ fn to_pretty_xml<T: Serialize>(root_tag: &str, value: &T) -> Result<String, Stri
     writer
         .write_serializable(root_tag, value)
         .map_err(|e| format!("failed to serialize XML: {}", e))?;
-    let xml = String::from_utf8(buffer).map_err(|e| format!("invalid UTF-8 in XML output: {}", e))?;
+    let xml =
+        String::from_utf8(buffer).map_err(|e| format!("invalid UTF-8 in XML output: {}", e))?;
 
     // .NET's XmlSerializer emits these namespace declarations on the root
     // element of every config/presets file; add them so the output matches.
@@ -198,7 +199,10 @@ impl Default for PresetData {
 impl PresetData {
     /// Create a new preset with the given name (Presets.cs PresetData(string)).
     pub fn new(name: &str) -> Self {
-        Self { name: name.to_string(), ..Self::default() }
+        Self {
+            name: name.to_string(),
+            ..Self::default()
+        }
     }
 
     /// Copy all fields from `source` into `self` (Presets.cs copyFrom).
@@ -246,8 +250,6 @@ struct ArrayOfPreset {
     items: Vec<PresetData>,
 }
 
-
-
 /// Manages the list of saved presets (presets.xml).
 pub struct Presets {
     items: Vec<PresetData>,
@@ -267,7 +269,11 @@ impl Presets {
 
     /// Create a Presets manager from an explicit file path (for import/export).
     pub fn from_file(path: PathBuf) -> Self {
-        Self { items: Vec::new(), path, is_import: true }
+        Self {
+            items: Vec::new(),
+            path,
+            is_import: true,
+        }
     }
 
     /// Get the list of presets.
@@ -321,14 +327,15 @@ impl Presets {
         // quick-xml cannot serialize a bare Vec<T> ("cannot serialize sequence
         // without defined root tag"), so wrap the list in a named root element.
         // Pretty-print with an XML declaration to match the original AVRDUDESS format.
-        let wrapper = ArrayOfPreset { items: self.items.clone() };
+        let wrapper = ArrayOfPreset {
+            items: self.items.clone(),
+        };
         let xml = to_pretty_xml("ArrayOfPreset", &wrapper)?;
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("failed to create config dir: {}", e))?;
         }
-        fs::write(&self.path, xml)
-            .map_err(|e| format!("failed to write presets: {}", e))?;
+        fs::write(&self.path, xml).map_err(|e| format!("failed to write presets: {}", e))?;
         Ok(())
     }
 
@@ -425,7 +432,11 @@ pub struct ConfigData {
     #[serde(rename = "avrSizeLoc")]
     pub avr_size_loc: String,
     /// Persistent window position across sessions.
-    #[serde(default, rename = "windowLocation", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "windowLocation",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub window_location: Option<WindowLocation>,
     /// Language to use.
     pub language: String,
@@ -442,7 +453,11 @@ pub struct ConfigData {
     #[serde(rename = "usePreviousSettings")]
     pub use_previous_settings: bool,
     /// Persistent window size across sessions.
-    #[serde(default, rename = "windowSize", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "windowSize",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub window_size: Option<WindowSize>,
     /// Check for updates on startup.
     #[serde(rename = "checkForUpdates")]
@@ -484,7 +499,10 @@ pub struct Config {
 impl Config {
     /// Create a new Config with default data and the default config.xml path.
     pub fn new() -> Self {
-        Self { data: ConfigData::default(), path: config_dir().join("config.xml") }
+        Self {
+            data: ConfigData::default(),
+            path: config_dir().join("config.xml"),
+        }
     }
 
     /// Load the configuration from disk. If the file does not exist or cannot
@@ -536,8 +554,7 @@ impl Config {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("failed to create config dir: {}", e))?;
         }
-        fs::write(&self.path, xml)
-            .map_err(|e| format!("failed to write config: {}", e))?;
+        fs::write(&self.path, xml).map_err(|e| format!("failed to write config: {}", e))?;
         Ok(())
     }
 }
@@ -631,8 +648,16 @@ mod tests {
         // The file must use the original AVRDUDESS shape: an XML declaration,
         // an <ArrayOfPreset> root and <Preset> children.
         let xml = std::fs::read_to_string(&path).expect("read presets file");
-        assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>"), "missing declaration: {}", xml);
-        assert!(xml.contains("<ArrayOfPreset "), "missing root element: {}", xml);
+        assert!(
+            xml.starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>"),
+            "missing declaration: {}",
+            xml
+        );
+        assert!(
+            xml.contains("<ArrayOfPreset "),
+            "missing root element: {}",
+            xml
+        );
         assert!(xml.contains("<Preset>"), "missing item elements: {}", xml);
 
         // Reload and verify contents survive.
@@ -679,7 +704,10 @@ mod tests {
         cfg.language = "german".to_string();
         cfg.hidden_mcus.insert("m328pb".to_string());
         cfg.window_location = Some(WindowLocation { x: 100, y: 200 });
-        cfg.window_size = Some(WindowSize { width: 900, height: 680 });
+        cfg.window_size = Some(WindowSize {
+            width: 900,
+            height: 680,
+        });
         cfg.previous_settings.programmer = "usbasp".to_string();
         cfg.check_for_updates = false;
 
@@ -717,5 +745,4 @@ mod tests {
         assert!(parsed.window_location.is_none());
         assert!(parsed.window_size.is_none());
     }
-
 }

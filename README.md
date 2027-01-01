@@ -13,7 +13,7 @@ The main goal is to be as faithful as possible to AVRDUDESS original but also ke
 Provided as is without warranty use at your own risk. 
 
 ![AVRDUDESS pic](screenshot.png "")
-
+![AVRDUDESS pic2](screenshot2.png "")
 ## Linux Port
 
 Standalone Executable

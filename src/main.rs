@@ -17,6 +17,7 @@
 
 mod avrdude;
 mod config;
+mod fuse_calc;
 mod fuses;
 mod ui;
 mod update;
@@ -32,7 +33,7 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "AVRDUDESS Unofficial Port",
         options,
-         Box::new(|cc| {
+        Box::new(|cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::light());
             cc.egui_ctx.style_mut(|style| {
                 //Add a little spacing between all items
@@ -49,8 +50,8 @@ fn main() -> eframe::Result<()> {
                     egui::Stroke::new(1.0_f32, egui::Color32::from_gray(80));
                 style.visuals.widgets.active.bg_stroke =
                     egui::Stroke::new(1.5_f32, egui::Color32::BLACK);
-                });
+            });
             Ok(Box::new(ui::App::default()))
-            }),
+        }),
     )
 }

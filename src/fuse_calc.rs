@@ -1,0 +1,517 @@
+use eframe::egui;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+// Update this path to point to your generated avr_fuses.json
+const FUSE_DB_JSON: &str = include_str!("../assets/avr_fuses.json");
+
+/// Internal key used in `values` / `hex_inputs` for the Lock Bits byte (maps to `fuse_hex[3]`).
+pub const LOCKBIT_KEY: u8 = 255;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct McuFuseDef {
+    pub name: String,
+    pub arch: String,
+    #[serde(default)]
+    pub signature: Option<String>,
+    #[serde(default)]
+    pub registers: Vec<FuseRegisterDef>,
+    #[serde(default)]
+    pub lockbits: Vec<FuseRegisterDef>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FuseRegisterDef {
+    pub name: String,
+    pub offset: u8,
+    pub default: u8,
+    #[serde(default)]
+    pub bitfields: Vec<FuseBitfieldDef>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FuseBitfieldDef {
+    pub name: String,
+    #[serde(default)]
+    pub caption: String,
+    #[serde(deserialize_with = "deserialize_u8_trunc")]
+    pub mask: u8,
+    #[serde(default)]
+    pub options: Vec<FuseOptionDef>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FuseOptionDef {
+    pub caption: String,
+    #[serde(deserialize_with = "deserialize_u8_trunc")]
+    pub value: u8,
+}
+
+    pub fn mcu_named_registers(mcu_name: &str, signature: &str) -> Option<&'static [FuseRegisterDef]> {
+    let def = FuseCalcModal::find_mcu(mcu_name, signature)?;
+    if def.arch == "updi" {
+        Some(&def.registers)
+    } else {
+        None
+    }
+}
+
+pub fn mcu_has_extended_fuse(mcu_name: &str, signature: &str) -> bool {
+    match FuseCalcModal::find_mcu(mcu_name, signature) {
+        Some(def) => def.registers.iter().any(|r| r.offset == 2),
+        None => true,
+    }
+}
+
+pub fn fuse_database() -> &'static HashMap<String, McuFuseDef> {
+    static DB: OnceLock<HashMap<String, McuFuseDef>> = OnceLock::new();
+    DB.get_or_init(|| {
+        let mut map: HashMap<String, McuFuseDef> =
+            serde_json::from_str(FUSE_DB_JSON).expect("Invalid avr_fuses.json schema");
+        for mcu in map.values_mut() {
+            mcu.registers.sort_by_key(|r| r.offset);
+            mcu.lockbits.sort_by_key(|r| r.offset);
+        }
+        map
+    })
+}
+
+#[inline]
+pub fn read_bitfield(byte: u8, mask: u8) -> u8 {
+    if mask == 0 {
+        return 0;
+    }
+    (byte & mask) >> mask.trailing_zeros()
+}
+
+#[inline]
+pub fn write_bitfield(byte: u8, mask: u8, unshifted_val: u8) -> u8 {
+    if mask == 0 {
+        return byte;
+    }
+    let shift = mask.trailing_zeros();
+    (byte & !mask) | ((unshifted_val << shift) & mask)
+}
+
+pub struct FuseCalcModal {
+    pub open: bool,
+    pub mcu_name: String,
+    pub mcu_signature: String,
+    pub values: HashMap<u8, u8>,
+    pub hex_inputs: HashMap<u8, String>,
+}
+
+impl Default for FuseCalcModal {
+    fn default() -> Self {
+        Self {
+            open: false,
+            mcu_name: String::new(),
+            mcu_signature: String::new(),
+            values: HashMap::new(),
+            hex_inputs: HashMap::new(),
+        }
+    }
+}
+fn deserialize_u8_trunc<'de, D>(deserializer: D) -> Result<u8, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = u32::deserialize(deserializer)?;
+    Ok((v & 0xFF) as u8)
+}
+impl FuseCalcModal {
+    pub(crate) fn find_mcu(name: &str, signature: &str) -> Option<&'static McuFuseDef> {
+        let db = fuse_database();
+        let clean_sig = signature
+            .trim()
+            .trim_start_matches("0x")
+            .trim_start_matches("0X")
+            .replace(' ', "")
+            .to_ascii_lowercase();
+
+        // 1. Exact or case-insensitive name match (handles variants sharing a signature, like m168 vs m168p)
+        db.get(name)
+            .or_else(|| db.values().find(|m| m.name.eq_ignore_ascii_case(name)))
+            // 2. Fallback to 3-byte hardware signature match (e.g. "1e950f")
+            .or_else(|| {
+                if clean_sig.len() == 6 {
+                    db.values().find(|m| {
+                        m.signature
+                            .as_deref()
+                            .map(|s| s.eq_ignore_ascii_case(&clean_sig))
+                            .unwrap_or(false)
+                    })
+                } else {
+                    None
+                }
+            })
+    }
+
+    /// Opens the calculator for `mcu_name`.
+    /// `current_bytes` should contain `0 => Low`, `1 => High`, `2 => Ext`, and optionally `LOCKBIT_KEY => Lock`.
+    pub fn open_for_mcu(
+        &mut self,
+        mcu_name: &str,
+        signature: &str,
+        current_bytes: &HashMap<u8, u8>,
+    ) {
+        self.mcu_name = mcu_name.to_string();
+        self.mcu_signature = signature.to_string();
+        self.values.clear();
+        self.hex_inputs.clear();
+
+        if let Some(def) = Self::find_mcu(mcu_name, signature) {
+            for reg in &def.registers {
+                let val = current_bytes
+                    .get(&reg.offset)
+                    .copied()
+                    .unwrap_or(reg.default);
+                self.values.insert(reg.offset, val);
+                self.hex_inputs.insert(reg.offset, format!("{:02X}", val));
+            }
+            if def.arch == "classic" {
+                if let Some(lock_reg) = def.lockbits.first() {
+                    let val = current_bytes
+                        .get(&LOCKBIT_KEY)
+                        .copied()
+                        .unwrap_or(lock_reg.default);
+                    self.values.insert(LOCKBIT_KEY, val);
+                    self.hex_inputs.insert(LOCKBIT_KEY, format!("{:02X}", val));
+                }
+            }
+        } else {
+            // Raw Bits fallback for unlisted MCUs: Low (0), High (1), Extended (2), Lock (255)
+            for key in [0u8, 1u8, 2u8, LOCKBIT_KEY] {
+                let val = current_bytes.get(&key).copied().unwrap_or(0xFF);
+                self.values.insert(key, val);
+                self.hex_inputs.insert(key, format!("{:02X}", val));
+            }
+        }
+        self.open = true;
+    }
+
+    pub fn load_defaults(&mut self) {
+        if let Some(def) = Self::find_mcu(&self.mcu_name, &self.mcu_signature) {
+            for reg in &def.registers {
+                self.values.insert(reg.offset, reg.default);
+                self.hex_inputs
+                    .insert(reg.offset, format!("{:02X}", reg.default));
+            }
+            if def.arch == "classic" {
+                if let Some(lock_reg) = def.lockbits.first() {
+                    self.values.insert(LOCKBIT_KEY, lock_reg.default);
+                    self.hex_inputs
+                        .insert(LOCKBIT_KEY, format!("{:02X}", lock_reg.default));
+                }
+            }
+        } else {
+            for key in [0u8, 1u8, 2u8, LOCKBIT_KEY] {
+                self.values.insert(key, 0xFF);
+                self.hex_inputs.insert(key, "FF".to_string());
+            }
+        }
+    }
+
+    /// Helper to render a single collapsible register section (used for both Fuses and Lock Bits).
+    fn render_register_section(
+        ui: &mut egui::Ui,
+        reg: &FuseRegisterDef,
+        storage_key: u8,
+        values: &mut HashMap<u8, u8>,
+        hex_inputs: &mut HashMap<u8, String>,
+        
+    ) {
+        let byte = values.entry(storage_key).or_insert(reg.default);
+        let mut byte_changed = false;
+
+        egui::CollapsingHeader::new(
+            egui::RichText::new(format!(
+                "{} (0x{:02X} | Default: 0x{:02X})",
+                reg.name, *byte, reg.default
+            ))
+            .strong(),
+        )
+        .default_open(true)
+        .show(ui, |ui| {
+            egui::Grid::new(format!("reg_grid_{}_{}", reg.name, storage_key))
+                .num_columns(2)
+                .spacing([16.0, 6.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for bf in &reg.bitfields {
+                        let current_val = read_bitfield(*byte, bf.mask);
+                        let label = if bf.caption.is_empty() {
+                            bf.name.clone()
+                        } else {
+                            format!("{} ({})", bf.caption, bf.name)
+                        };
+
+                                                if bf.options.is_empty() && bf.mask.count_ones() == 1 {
+                            // AVR convention: 0 = Programmed (checked), 1 = Unprogrammed
+                            let mut programmed = current_val == 0;
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(320.0, 20.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+
+                                |ui| {
+                                    if ui.add(egui::Checkbox::new(&mut programmed, &label)).changed() {
+                                        let new_bit = if programmed { 0 } else { 1 };
+                                        *byte = write_bitfield(*byte, bf.mask, new_bit);
+                                        byte_changed = true;
+                                    }
+                                },
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("Bit {}", bf.mask.trailing_zeros()))
+                                    .weak(),
+                            );
+                        } else {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(320.0, 20.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+
+                                |ui| {
+                                    ui.add(egui::Label::new(&label).wrap());
+                                },
+                            );
+
+                            let selected_caption = bf
+                                .options
+                                .iter()
+                                .find(|o| o.value == current_val)
+                                .map(|o| o.caption.as_str())
+                                .unwrap_or("Unknown / Custom value");
+
+                            egui::ComboBox::from_id_salt((storage_key, &bf.name))
+                                .selected_text(selected_caption)
+                                .width(390.0)
+                                .show_ui(ui, |ui| {
+                                    for opt in &bf.options {
+                                        if ui
+                                            .selectable_label(
+                                                opt.value == current_val,
+                                                &opt.caption,
+                                            )
+                                            .clicked()
+                                        {
+                                            *byte = write_bitfield(*byte, bf.mask, opt.value);
+                                            byte_changed = true;
+                                        }
+                                    }
+                                });
+                        }
+
+                        ui.end_row();
+                    }
+                });
+        });
+
+        if byte_changed {
+            hex_inputs.insert(storage_key, format!("{:02X}", *byte));
+        }
+        ui.add_space(6.0);
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) -> Option<HashMap<u8, u8>> {
+        if !self.open {
+            return None;
+        }
+
+        let mut applied_result = None;
+        let mut keep_open = self.open;
+        let mut close_requested = false;
+
+                    egui::Window::new(format!("Fuse Calculator — {}", self.mcu_name))
+            .id(egui::Id::new("fuse_calc_modal_v2"))
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .open(&mut keep_open)
+            .movable(false)
+            .collapsible(false)
+            .fixed_size([720.0, 580.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(700.0);
+
+                if let Some(def) = Self::find_mcu(&self.mcu_name, &self.mcu_signature) {
+                    let has_classic_lock = def.arch == "classic" && !def.lockbits.is_empty();
+
+                    // Top bar: 4-column grid of quick hex inputs + Load Defaults on right
+                    ui.horizontal(|ui| {
+                        let mut top_items: Vec<(String, u8, u8)> = def
+                            .registers
+                            .iter()
+                            .map(|r| (r.name.clone(), r.offset, r.default))
+                            .collect();
+
+                        if has_classic_lock {
+                            let lock_reg = &def.lockbits[0];
+                            top_items.push(("LOCK".to_string(), LOCKBIT_KEY, lock_reg.default));
+                        }
+
+                        egui::Grid::new("top_hex_grid")
+                            .num_columns(4)
+                            .spacing([14.0, 4.0])
+                            .show(ui, |ui| {
+                                for (i, (label, key, default_val)) in
+                                    top_items.into_iter().enumerate()
+                                {
+                                    ui.horizontal(|ui| {
+                                        let byte = self.values.entry(key).or_insert(default_val);
+                                        let text = self
+                                            .hex_inputs
+                                            .entry(key)
+                                            .or_insert_with(|| format!("{:02X}", *byte));
+
+                                        ui.label(egui::RichText::new(&label).strong());
+                                        ui.label("0x");
+                                        let resp = ui.add(
+                                            egui::TextEdit::singleline(text)
+                                                .desired_width(26.0)
+                                                .char_limit(2),
+                                        );
+
+                                        if resp.changed() {
+                                            let clean = text.trim().trim_start_matches("0x");
+                                            if let Ok(parsed) = u8::from_str_radix(clean, 16) {
+                                                *byte = parsed;
+                                            }
+                                        } else if !resp.has_focus() {
+                                            *text = format!("{:02X}", *byte);
+                                        }
+                                    });
+                                    if i % 4 == 3 {
+                                        ui.end_row();
+                                    }
+                                }
+                            });
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                            if ui.button("Load Defaults").clicked() {
+                                self.load_defaults();
+                            }
+                        });
+                    });
+
+                    ui.separator();
+
+                    // Scrollable Fuse & Lock Bit sections pinned to full window width
+                    ui.allocate_ui(egui::vec2(ui.available_width(), 455.0), |ui| {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width() - 16.0);
+                                for reg in &def.registers {
+                                    Self::render_register_section(
+                                        ui,
+                                        reg,
+                                        reg.offset,
+                                        &mut self.values,
+                                        &mut self.hex_inputs,
+                                    );
+                                }
+
+                                if has_classic_lock {
+                                    Self::render_register_section(
+                                        ui,
+                                        &def.lockbits[0],
+                                        LOCKBIT_KEY,
+                                        &mut self.values,
+                                        &mut self.hex_inputs,
+                                    );
+                                }
+                            });
+                    });
+                } else {
+                    // Fallback: Raw 0/1 bit toggles for unlisted MCUs
+                    ui.colored_label(
+                        egui::Color32::from_rgb(200, 130, 0),
+                        format!(
+                            "No ATDF fuse descriptions for '{}' — using raw bit editor.",
+                            self.mcu_name
+                        ),
+                    );
+                    ui.add_space(6.0);
+
+                    let fallback_regs = [
+                        (0u8, "LOW"),
+                        (1u8, "HIGH"),
+                        (2u8, "EXTENDED"),
+                        (LOCKBIT_KEY, "LOCK"),
+                    ];
+
+                    egui::Grid::new("fallback_bits_grid")
+                        .num_columns(10)
+                        .spacing([6.0, 6.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new("Byte").strong());
+                            for bit in (0..8).rev() {
+                                ui.label(egui::RichText::new(format!("Bit {}", bit)).strong());
+                            }
+                            ui.label(egui::RichText::new("Hex").strong());
+                            ui.end_row();
+
+                            for (key, name) in fallback_regs {
+                                let byte = self.values.entry(key).or_insert(0xFF);
+                                let text = self
+                                    .hex_inputs
+                                    .entry(key)
+                                    .or_insert_with(|| format!("{:02X}", *byte));
+
+                                ui.label(egui::RichText::new(name).strong());
+
+                                let mut bit_clicked = false;
+                                for bit in (0..8).rev() {
+                                    let is_one = (*byte & (1 << bit)) != 0;
+                                    let btn_text = if is_one { "1" } else { "0" };
+                                    if ui
+                                        .add_sized([26.0, 22.0], egui::Button::new(btn_text))
+                                        .clicked()
+                                    {
+                                        *byte ^= 1 << bit;
+                                        bit_clicked = true;
+                                    }
+                                }
+
+                                if bit_clicked {
+                                    *text = format!("{:02X}", *byte);
+                                }
+
+                                ui.horizontal(|ui| {
+                                    ui.label("0x");
+                                    let resp = ui.add(
+                                        egui::TextEdit::singleline(text)
+                                            .desired_width(28.0)
+                                            .char_limit(2),
+                                    );
+                                    if resp.changed() {
+                                        let clean = text.trim().trim_start_matches("0x");
+                                        if let Ok(parsed) = u8::from_str_radix(clean, 16) {
+                                            *byte = parsed;
+                                        }
+                                    } else if !resp.has_focus() {
+                                        *text = format!("{:02X}", *byte);
+                                    }
+                                });
+                                ui.end_row();
+                            }
+                        });
+                }
+
+                ui.separator();
+
+                ui.horizontal(|ui| {
+                    if ui.button("Apply").clicked() {
+                        applied_result = Some(self.values.clone());
+                        close_requested = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close_requested = true;
+                    }
+                });
+            });
+
+        self.open = keep_open && !close_requested;
+        applied_result
+    }
+}

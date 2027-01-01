@@ -14,19 +14,19 @@
 // Port of Form1.cs layout: toolbar with programmer/MCU/port selectors,
 // file operation buttons, and a log output area.
 
-mod preset_manager;
 mod helpers;
+mod preset_manager;
 use helpers::*;
-mod controls;
 mod actions;
+mod controls;
 
 pub use preset_manager::PmPrompt;
-use crate::avrdude::{
-    Avrdude, FuseLockType, ProcessEvent, TaskKind, list_ports, FILE_FORMATS,
-};
+
+use crate::avrdude::{list_ports, Avrdude, FuseLockType, ProcessEvent, TaskKind, FILE_FORMATS};
 use crate::config::{Config, ConfigData, Presets, FILEOP_READ, FILEOP_VERIFY, FILEOP_WRITE};
+use crate::fuse_calc::FuseCalcModal;
 use crate::fuses::fuses_list;
-use crate::update::{UpdateData, app_version, check_for_update};
+use crate::update::{app_version, check_for_update, UpdateData};
 
 /// File operation modes (label, avrdude flag), from Form1.cs.
 pub(super) const OPS: &[(&str, &str)] = &[
@@ -77,7 +77,10 @@ fn fuse_bit_row(ui: &mut egui::Ui, bit_names: &[String; 8], value: &mut u8) {
                 col.label(name);
                 let bit_set = (*value >> bit_pos) & 1 == 1;
                 if col
-                    .add_enabled(!name.is_empty(), egui::Button::new(if bit_set { "1" } else { "0" }))
+                    .add_enabled(
+                        !name.is_empty(),
+                        egui::Button::new(if bit_set { "1" } else { "0" }),
+                    )
                     .clicked()
                 {
                     *value ^= 1 << bit_pos;
@@ -86,7 +89,6 @@ fn fuse_bit_row(ui: &mut egui::Ui, bit_names: &[String; 8], value: &mut u8) {
         }
     });
 }
-
 
 /// Format a memory size for display in the MCU group: whole multiples of
 /// 1024 show as plain KB (e.g. "8 KB"), other sizes >= 1024 with one decimal
@@ -104,6 +106,11 @@ fn format_size_kb(size: i32) -> String {
 }
 
 pub struct App {
+    pub fuse_calc: FuseCalcModal,
+    /// Named fuse hex values for UPDI / XMEGA MCUs (e.g. "WDTCFG" -> "0x00").
+    pub named_fuses: std::collections::BTreeMap<String, String>,
+    /// Tracks which MCU `named_fuses` was populated for so switching MCUs refreshes defaults.
+    pub named_fuses_mcu: String,
     pub avrdude: Avrdude,
     pub config: Config,
     pub presets: Presets,
@@ -234,11 +241,12 @@ pub enum UpdateResult {
     Err(String),
 }
 
-
-
 impl Default for App {
     fn default() -> Self {
         let mut app = Self {
+            fuse_calc: FuseCalcModal::default(),
+            named_fuses: Default::default(),
+            named_fuses_mcu: String::new(),
             avrdude: Avrdude::new(),
             config: Config::new(),
             presets: Presets::new(),
@@ -344,16 +352,16 @@ impl Default for App {
             let ps = app.config.data.previous_settings.clone();
 
             if !ps.programmer.is_empty() {
-                if let Some(pos) = app.visible_programmers().iter()
+                if let Some(pos) = app
+                    .visible_programmers()
+                    .iter()
                     .position(|p| p.id() == ps.programmer)
                 {
                     app.programmer_idx = Some(pos);
                 }
             }
             if !ps.mcu.is_empty() {
-                if let Some(pos) = app.visible_mcus().iter()
-                    .position(|m| m.id() == ps.mcu)
-                {
+                if let Some(pos) = app.visible_mcus().iter().position(|m| m.id() == ps.mcu) {
                     app.mcu_idx = Some(pos);
                 }
             }
@@ -411,16 +419,13 @@ impl Default for App {
 }
 
 impl App {
-
-
     /// Programmatically select all text in the log TextEdit (the original's
     /// "Select all" menu item). The selection lives in egui's persisted state
     /// for the widget id, so it takes effect on the next pass.
     fn select_all_log(&self, ctx: &egui::Context) {
         use egui::text::{CCursor, CCursorRange};
         let id = egui::Id::new("log_text");
-        let mut state = egui::widgets::text_edit::TextEditState::load(ctx, id)
-            .unwrap_or_default();
+        let mut state = egui::widgets::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
         state.cursor.set_char_range(Some(CCursorRange::two(
             CCursor::new(0),
             CCursor::new(self.log.chars().count()),
@@ -451,8 +456,7 @@ impl App {
     fn restore_log_selection(&self, ctx: &egui::Context, start: usize, end: usize) {
         use egui::text::{CCursor, CCursorRange};
         let id = egui::Id::new("log_text");
-        let mut state = egui::widgets::text_edit::TextEditState::load(ctx, id)
-            .unwrap_or_default();
+        let mut state = egui::widgets::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
         state.cursor.set_char_range(Some(CCursorRange::two(
             CCursor::new(start),
             CCursor::new(end),
@@ -494,7 +498,8 @@ impl App {
         if len == 0 {
             return (None, false);
         }
-        let mut nav = ctx.data_mut(|d| d.get_temp::<usize>(nav_id))
+        let mut nav = ctx
+            .data_mut(|d| d.get_temp::<usize>(nav_id))
             .unwrap_or_else(|| current.unwrap_or(0).min(len - 1));
         let mut arrow_moved = false;
         if ctx.input(|i| i.key_pressed(Key::ArrowDown)) {
@@ -538,8 +543,12 @@ impl App {
 
             let _ = tx.send(UpdateResult::Begin);
             match check_for_update() {
-                Ok(data) => { let _ = tx.send(UpdateResult::Ok(data)); }
-                Err(e) => { let _ = tx.send(UpdateResult::Err(e)); }
+                Ok(data) => {
+                    let _ = tx.send(UpdateResult::Ok(data));
+                }
+                Err(e) => {
+                    let _ = tx.send(UpdateResult::Err(e));
+                }
             }
         });
     }
@@ -576,12 +585,14 @@ impl App {
                 let skipped = self.config.data.skip_version;
                 if (skipped.major, skipped.minor) == (latest.major, latest.minor) {
                     self.log.push_str(&format!(
-                        "You've chosen to skip version {}\n", latest.version()
+                        "You've chosen to skip version {}\n",
+                        latest.version()
                     ));
                     return;
                 }
 
-                self.log.push_str(&format!("Update available: {}\n", latest.version()));
+                self.log
+                    .push_str(&format!("Update available: {}\n", latest.version()));
                 self.update_data = Some(data);
                 self.update_window_open = true;
             }
@@ -614,7 +625,9 @@ impl App {
         };
         let title = format!(
             "AVRDUDESS Unofficial Port {}.{} (avrdude version {})",
-            app_version().0, app_version().1, avrdude_version
+            app_version().0,
+            app_version().1,
+            avrdude_version
         );
         if self.last_title.as_deref() != Some(title.as_str()) {
             self.last_title = Some(title.clone());
@@ -644,14 +657,15 @@ impl eframe::App for App {
                     if out.success() {
                         self.log.push_str("\nDone.\n");
                     } else {
-                        self.log.push_str(&format!("\nFailed (exit {}).\n", out.exit_code));
+                        self.log
+                            .push_str(&format!("\nFailed (exit {}).\n", out.exit_code));
                     }
                     // Task-specific post-processing (signature/fuse parsing).
                     self.handle_task_finished(kind, &out);
                 }
             }
         }
-		      // Add this so egui keeps polling while avrdude runs even if the mouse is still:
+        // Add this so egui keeps polling while avrdude runs even if the mouse is still:
         if got_event || self.loading {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
@@ -695,19 +709,34 @@ impl eframe::App for App {
                     if fraction <= 0.0 && !task_active && !self.loading {
                         // Ready: show an empty dark track instead of a full
                         // blue pill on the left.
-                        ui.add(egui::ProgressBar::new(0.0)
-                            .desired_width(140.0)
-                            .fill(egui::Color32::TRANSPARENT));
+                        ui.add(
+                            egui::ProgressBar::new(0.0)
+                                .desired_width(140.0)
+                                .fill(egui::Color32::TRANSPARENT),
+                        );
                     } else {
-                        ui.add(egui::ProgressBar::new(fraction)
-                            .desired_width(150.0));
+                        ui.add(egui::ProgressBar::new(fraction).desired_width(150.0));
                     }
                 });
             });
+            if let Some(updated) = self.fuse_calc.show(ctx) {
+                let use_prefix = self.fuse_hex[0].trim().starts_with("0x");
+                let keys = [0u8, 1u8, 2u8, crate::fuse_calc::LOCKBIT_KEY];
+                for (i, &key) in keys.iter().enumerate() {
+                    if i < self.fuse_hex.len() {
+                        self.fuse_hex[i] = match updated.get(&key) {
+                            Some(&val) if use_prefix => format!("0x{:02X}", val),
+                            Some(&val) => format!("{:02X}", val),
+                            None => String::new(),
+                        };
+                    }
+                }
+                self.update_cmd_line();
+            }
         });
 
-//linked
- self.render_controls_panel(ctx);
+        //linked
+        self.render_controls_panel(ctx);
 
         // ---- Central area: full-width console log ----
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -742,7 +771,7 @@ impl eframe::App for App {
                                 .frame(false)
                                 .id(egui::Id::new("log_text"))
                                 .font(egui::FontId::monospace(12.0))
-								.text_color(egui::Color32::WHITE)
+                                .text_color(egui::Color32::WHITE)
                                 .desired_width(f32::INFINITY),
                         )
                     });
@@ -762,7 +791,8 @@ impl eframe::App for App {
                             item_clicked = true;
                         }
                         if ui.button("Copy").clicked() {
-                            let text = self.selected_log_text(ctx)
+                            let text = self
+                                .selected_log_text(ctx)
                                 .unwrap_or_else(|| self.log.clone());
                             ctx.copy_text(text);
                             item_clicked = true;
@@ -794,82 +824,97 @@ impl eframe::App for App {
             // window holds a mutable borrow of `fuse_window_open`).
             let mut action: Option<&'static str> = None;
             // MCU description for the caption (original: mcu.desc in the title).
-            let desc = self.visible_mcus()
+            let desc = self
+                .visible_mcus()
                 .get(self.mcu_idx.unwrap_or(0))
                 .map(|m| m.part.desc.clone())
                 .unwrap_or_default();
 
-            egui::Window::new(format!("Fuse & lock bits: {} ({})", desc, sig.to_uppercase()))
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .open(&mut self.fuse_window_open)
-                .fixed_size([665.0, 332.0])
-                .resizable(false)
-                .show(ctx, |ui| {
-                    // Lock bits group (original: groupBox1, on top).
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_min_width(560.0);
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.label(egui::RichText::new("Lock Bits").strong());
-                                let mut lock_val = parse_fuse_hex(&self.fuse_snapshot[3]);
-                                lock_bit_row(ui, &names.lbd, &mut lock_val);
-                                self.fuse_snapshot[3] = with_hex_prefix(&format!("{:02X}", lock_val));
-                            });
-                            // Right-side readout: header above the live value.
-                            ui.add_space(48.0);
-                            ui.vertical(|ui| {
-                                ui.set_min_width(70.0);
-                                ui.label("LOCK BITS");
-                                ui.label(format!("0x{:02X}", parse_fuse_hex(&self.fuse_snapshot[3])));
-                            });
-                        });
-                    });
-
-                    ui.add_space(6.0);
-
-                    // Fuse bits group (original: grpFuses): LFuse / HFuse / EFuse rows.
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_min_width(560.0);
-                        ui.label(egui::RichText::new("Fuse Bits").strong());
-                        let fuse_rows = [
-                            ("LFUSE", &names.lfd, 0usize),
-                            ("HFUSE", &names.hfd, 1),
-                            ("EFUSE", &names.efd, 2),
-                        ];
-                        for (header, bit_names, idx) in fuse_rows {
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.label(egui::RichText::new(header).strong());
-                                    let mut val = parse_fuse_hex(&self.fuse_snapshot[idx]);
-                                    fuse_bit_row(ui, bit_names, &mut val);
-                                    self.fuse_snapshot[idx] = with_hex_prefix(&format!("{:02X}", val));
-                                });
-                                ui.add_space(16.0);
-                                ui.vertical(|ui| {
-                                    ui.set_min_width(70.0);
-                                    ui.label(header);
-                                    ui.label(format!("0x{:02X}", parse_fuse_hex(&self.fuse_snapshot[idx])));
-                                });
-                            });
-                        }
-                    });
-
-                    ui.add_space(6.0);
-
-                    // Bottom row: unsupported-MCU warning (original: lblCarefulNow)
-                    // and OK / Cancel buttons.
+            egui::Window::new(format!(
+                "Fuse & lock bits: {} ({})",
+                desc,
+                sig.to_uppercase()
+            ))
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .open(&mut self.fuse_window_open)
+            .fixed_size([665.0, 332.0])
+            .resizable(false)
+            .show(ctx, |ui| {
+                // Lock bits group (original: groupBox1, on top).
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(560.0);
                     ui.horizontal(|ui| {
-                        if !supported {
-                            // Original: lblCarefulNow, bold red 12pt.
-                            ui.label(egui::RichText::new("Warning: Unsupported MCU")
-                                .color(egui::Color32::RED).strong());
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Cancel").clicked() { action = Some("cancel"); }
-                            if ui.button("OK").clicked() { action = Some("ok"); }
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new("Lock Bits").strong());
+                            let mut lock_val = parse_fuse_hex(&self.fuse_snapshot[3]);
+                            lock_bit_row(ui, &names.lbd, &mut lock_val);
+                            self.fuse_snapshot[3] = with_hex_prefix(&format!("{:02X}", lock_val));
+                        });
+                        // Right-side readout: header above the live value.
+                        ui.add_space(48.0);
+                        ui.vertical(|ui| {
+                            ui.set_min_width(70.0);
+                            ui.label("LOCK BITS");
+                            ui.label(format!("0x{:02X}", parse_fuse_hex(&self.fuse_snapshot[3])));
                         });
                     });
                 });
+
+                ui.add_space(6.0);
+
+                // Fuse bits group (original: grpFuses): LFuse / HFuse / EFuse rows.
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(560.0);
+                    ui.label(egui::RichText::new("Fuse Bits").strong());
+                    let fuse_rows = [
+                        ("LFUSE", &names.lfd, 0usize),
+                        ("HFUSE", &names.hfd, 1),
+                        ("EFUSE", &names.efd, 2),
+                    ];
+                    for (header, bit_names, idx) in fuse_rows {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(egui::RichText::new(header).strong());
+                                let mut val = parse_fuse_hex(&self.fuse_snapshot[idx]);
+                                fuse_bit_row(ui, bit_names, &mut val);
+                                self.fuse_snapshot[idx] = with_hex_prefix(&format!("{:02X}", val));
+                            });
+                            ui.add_space(16.0);
+                            ui.vertical(|ui| {
+                                ui.set_min_width(70.0);
+                                ui.label(header);
+                                ui.label(format!(
+                                    "0x{:02X}",
+                                    parse_fuse_hex(&self.fuse_snapshot[idx])
+                                ));
+                            });
+                        });
+                    }
+                });
+
+                ui.add_space(6.0);
+
+                // Bottom row: unsupported-MCU warning (original: lblCarefulNow)
+                // and OK / Cancel buttons.
+                ui.horizontal(|ui| {
+                    if !supported {
+                        // Original: lblCarefulNow, bold red 12pt.
+                        ui.label(
+                            egui::RichText::new("Warning: Unsupported MCU")
+                                .color(egui::Color32::RED)
+                                .strong(),
+                        );
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Cancel").clicked() {
+                            action = Some("cancel");
+                        }
+                        if ui.button("OK").clicked() {
+                            action = Some("ok");
+                        }
+                    });
+                });
+            });
 
             match action {
                 // OK applies the edited snapshot (original: btnFuseSelector_Click
@@ -903,8 +948,14 @@ impl eframe::App for App {
                 .collapsible(false)
                 .show(ctx, |ui| {
                     ui.checkbox(&mut self.config.data.tool_tips, "Show tool tips");
-                    ui.checkbox(&mut self.config.data.use_previous_settings, "Use previous settings");
-                    ui.checkbox(&mut self.config.data.check_for_updates, "Check for updates on startup");
+                    ui.checkbox(
+                        &mut self.config.data.use_previous_settings,
+                        "Use previous settings",
+                    );
+                    ui.checkbox(
+                        &mut self.config.data.check_for_updates,
+                        "Check for updates on startup",
+                    );
                     ui.separator();
 
                     // Binary / config file locations.
@@ -914,24 +965,46 @@ impl eframe::App for App {
                     ui.separator();
 
                     // Hidden programmers / MCUs side by side (checked = hidden).
-                    let prog_ids: Vec<String> = self.avrdude.programmers.iter()
-                        .map(|p| p.id().to_string()).collect();
-                    let prog_descs: Vec<String> = self.avrdude.programmers.iter()
-                        .map(|p| p.part.desc.clone()).collect();
-                    let mcu_ids: Vec<String> = self.avrdude.mcus.iter()
-                        .map(|m| m.id().to_string()).collect();
-                    let mcu_descs: Vec<String> = self.avrdude.mcus.iter()
-                        .map(|m| m.part.desc.clone()).collect();
+                    let prog_ids: Vec<String> = self
+                        .avrdude
+                        .programmers
+                        .iter()
+                        .map(|p| p.id().to_string())
+                        .collect();
+                    let prog_descs: Vec<String> = self
+                        .avrdude
+                        .programmers
+                        .iter()
+                        .map(|p| p.part.desc.clone())
+                        .collect();
+                    let mcu_ids: Vec<String> = self
+                        .avrdude
+                        .mcus
+                        .iter()
+                        .map(|m| m.id().to_string())
+                        .collect();
+                    let mcu_descs: Vec<String> = self
+                        .avrdude
+                        .mcus
+                        .iter()
+                        .map(|m| m.part.desc.clone())
+                        .collect();
 
                     ui.columns(2, |cols| {
                         hidden_parts_section(
-                            &mut cols[0], "Hidden programmers:", "hidden_prog",
-                            &prog_ids, &prog_descs,
+                            &mut cols[0],
+                            "Hidden programmers:",
+                            "hidden_prog",
+                            &prog_ids,
+                            &prog_descs,
                             &mut self.config.data.hidden_programmers,
                         );
                         hidden_parts_section(
-                            &mut cols[1], "Hidden MCUs:", "hidden_mcu",
-                            &mcu_ids, &mcu_descs,
+                            &mut cols[1],
+                            "Hidden MCUs:",
+                            "hidden_mcu",
+                            &mcu_ids,
+                            &mcu_descs,
                             &mut self.config.data.hidden_mcus,
                         );
                     });
@@ -940,8 +1013,12 @@ impl eframe::App for App {
                     // right-aligned; OK is the accept button, Cancel the cancel).
                     ui.add_space(4.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Cancel").clicked() { action = Some("cancel"); }
-                        if ui.button("OK").clicked() { action = Some("ok"); }
+                        if ui.button("Cancel").clicked() {
+                            action = Some("cancel");
+                        }
+                        if ui.button("OK").clicked() {
+                            action = Some("ok");
+                        }
                     });
                 });
 
@@ -957,8 +1034,13 @@ impl eframe::App for App {
                         // the fields, so new runs pass `-C <conf>` and find_conf()
                         // honors it.
                         let loc = self.config.data.avrdude_loc.trim().to_string();
-                        self.avrdude.binary = if loc.is_empty() { "avrdude".to_string() } else { loc };
-                        self.avrdude.conf_loc = self.config.data.avrdude_conf_loc.trim().to_string();
+                        self.avrdude.binary = if loc.is_empty() {
+                            "avrdude".to_string()
+                        } else {
+                            loc
+                        };
+                        self.avrdude.conf_loc =
+                            self.config.data.avrdude_conf_loc.trim().to_string();
 
                         if self.config.data.avrdude_loc != snap.data.avrdude_loc
                             || self.config.data.avrdude_conf_loc != snap.data.avrdude_conf_loc
@@ -970,7 +1052,8 @@ impl eframe::App for App {
                             }
                         }
                         if self.config.data.avr_size_loc != snap.data.avr_size_loc
-                            || self.config.data.hidden_mcus != snap.data.hidden_mcus {
+                            || self.config.data.hidden_mcus != snap.data.hidden_mcus
+                        {
                             self.update_file_sizes(false);
                         }
                     }
@@ -987,16 +1070,19 @@ impl eframe::App for App {
                             self.mcu_idx = snap.mcu_idx;
                             // Undo the live sync of the avrdude binary/conf location.
                             let loc = self.config.data.avrdude_loc.trim().to_string();
-                            self.avrdude.binary = if loc.is_empty() { "avrdude".to_string() } else { loc };
-                            self.avrdude.conf_loc = self.config.data.avrdude_conf_loc.trim().to_string();
+                            self.avrdude.binary = if loc.is_empty() {
+                                "avrdude".to_string()
+                            } else {
+                                loc
+                            };
+                            self.avrdude.conf_loc =
+                                self.config.data.avrdude_conf_loc.trim().to_string();
                         }
                         self.options_window_open = false;
                     }
                 }
             }
         }
-
-        
 
         // About window (FormAbout port). The window holds a mutable borrow of
         // `about_window_open`, so the OK button uses a deferred flag. URLs are
@@ -1016,22 +1102,34 @@ impl eframe::App for App {
                         ui.add_space(8.0);
                         ui.label(format!("Version {}.{}", app_version().0, app_version().1));
                         ui.label("Copyright © 2025 Zak Kemble");
-                        ui.label( "TinkRElectronic (Rust port)");
-                        ui.label( "Unofficial Port");
-                        ui.label( "GPL-3.0");
+                        ui.label("TinkRElectronic (Rust port)");
+                        ui.label("Unofficial Port");
+                        ui.label("GPL-3.0");
                         ui.add_space(12.0);
 
                         // Links (lnkHome / linkLabel1 in the original).
-                     
-                        if ui.add(egui::Button::new("https://github.com/tinkrelectronic/AVRDUDESS-rs")
-                            .frame(false).small()).clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::same_tab("https://github.com/tinkrelectronic/AVRDUDESS-rs"));
+
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    "https://github.com/tinkrelectronic/AVRDUDESS-rs",
+                                )
+                                .frame(false)
+                                .small(),
+                            )
+                            .clicked()
+                        {
+                            ui.ctx().open_url(egui::OpenUrl::same_tab(
+                                "https://github.com/tinkrelectronic/AVRDUDESS-rs",
+                            ));
                         }
                         ui.add_space(8.0);
 
                         // Donate button (pbDonate in the original).
                         if ui.button("Donate to Original Author").clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::same_tab("https://donate.zakkemble.net/avrdudess/"));
+                            ui.ctx().open_url(egui::OpenUrl::same_tab(
+                                "https://donate.zakkemble.net/avrdudess/",
+                            ));
                         }
                         ui.add_space(8.0);
 
@@ -1067,7 +1165,9 @@ impl eframe::App for App {
                             ui.horizontal(|ui| {
                                 ui.label("New version:");
                                 ui.label(format!(
-                                    "{} ({})", latest.version(), latest.date_string()
+                                    "{} ({})",
+                                    latest.version(),
+                                    latest.date_string()
                                 ));
                             });
                         }
@@ -1086,9 +1186,9 @@ impl eframe::App for App {
                         egui::ScrollArea::vertical()
                             .id_salt("update_info")
                             .show(ui, |ui| {
-                                ui.add(egui::Label::new(
-                                    egui::RichText::new(info).monospace(),
-                                ).wrap());
+                                ui.add(
+                                    egui::Label::new(egui::RichText::new(info).monospace()).wrap(),
+                                );
                             });
 
                         ui.add_space(6.0);
@@ -1117,7 +1217,8 @@ impl eframe::App for App {
                 if let Some(data) = &self.update_data {
                     if let Some(latest) = data.latest() {
                         self.log.push_str(&format!(
-                            "You've chosen to skip version {}\n", latest.version()
+                            "You've chosen to skip version {}\n",
+                            latest.version()
                         ));
                         self.config.data.skip_version = crate::config::SkipVersion {
                             major: latest.major,
