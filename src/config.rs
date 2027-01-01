@@ -680,7 +680,9 @@ mod tests {
         let content = std::fs::read_to_string(&path).expect("read examples/presets.xml");
 
         let parsed: ArrayOfPreset = de::from_str(&content).expect("parse example presets file");
-        assert_eq!(parsed.items.len(), 9);
+        // Expect one item per <Preset> element in the file, so editing the
+        // example data does not require updating this test.
+        assert_eq!(parsed.items.len(), content.matches("<Preset>").count());
         assert!(!parsed.items[0].name.is_empty());
     }
 
