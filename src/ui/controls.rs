@@ -834,7 +834,7 @@ impl App {
                                 });
                             }
 
-                                                        let is_classic =
+                            let is_classic =
                                 crate::fuse_calc::mcu_named_registers(&mcu_name, &sig).is_none();
                             if !is_classic {
                                 self.opt_set_lock = false;
@@ -886,7 +886,6 @@ impl App {
                                     egui::Checkbox::new(&mut self.opt_set_lock, "Set lock"),
                                 );
                             });
-
 
                             // Full-width Bit Selector button at the bottom of the panel.
                             ui.vertical_centered(|ui| {

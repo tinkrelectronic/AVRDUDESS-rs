@@ -720,17 +720,47 @@ impl eframe::App for App {
                 });
             });
             if let Some(updated) = self.fuse_calc.show(ctx) {
-                let use_prefix = self.fuse_hex[0].trim().starts_with("0x");
-                let keys = [0u8, 1u8, 2u8, crate::fuse_calc::LOCKBIT_KEY];
-                for (i, &key) in keys.iter().enumerate() {
-                    if i < self.fuse_hex.len() {
-                        self.fuse_hex[i] = match updated.get(&key) {
-                            Some(&val) if use_prefix => format!("0x{:02X}", val),
-                            Some(&val) => format!("{:02X}", val),
-                            None => String::new(),
-                        };
+                if let Some(named_regs) = crate::fuse_calc::mcu_named_registers(
+                    &self.fuse_calc.mcu_name,
+                    &self.fuse_calc.mcu_signature,
+                ) {
+                    // 1. UPDI chips: update `self.named_fuses` by register name
+                    for reg in named_regs {
+                        if let Some(&val) = updated.get(&reg.offset) {
+                            let use_prefix = self
+                                .named_fuses
+                                .get(&reg.name)
+                                .map(|s| s.trim().starts_with("0x") || s.trim().starts_with("0X"))
+                                .unwrap_or(false);
+
+                            let formatted = if use_prefix {
+                                format!("0x{:02X}", val)
+                            } else {
+                                format!("{:02X}", val)
+                            };
+                            self.named_fuses.insert(reg.name.clone(), formatted);
+                        }
+                    }
+                } else {
+                    // 2. Classic AVRs: update `self.fuse_hex` (Low, High, Ext, Lock)
+                    let use_prefix = self
+                        .fuse_hex
+                        .first()
+                        .map(|s| s.trim().starts_with("0x") || s.trim().starts_with("0X"))
+                        .unwrap_or(false);
+
+                    let keys = [0u8, 1u8, 2u8, crate::fuse_calc::LOCKBIT_KEY];
+                    for (i, &key) in keys.iter().enumerate() {
+                        if i < self.fuse_hex.len() {
+                            self.fuse_hex[i] = match updated.get(&key) {
+                                Some(&val) if use_prefix => format!("0x{:02X}", val),
+                                Some(&val) => format!("{:02X}", val),
+                                None => String::new(),
+                            };
+                        }
                     }
                 }
+
                 self.update_cmd_line();
             }
         });

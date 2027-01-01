@@ -48,7 +48,7 @@ pub struct FuseOptionDef {
     pub value: u8,
 }
 
-    pub fn mcu_named_registers(mcu_name: &str, signature: &str) -> Option<&'static [FuseRegisterDef]> {
+pub fn mcu_named_registers(mcu_name: &str, signature: &str) -> Option<&'static [FuseRegisterDef]> {
     let def = FuseCalcModal::find_mcu(mcu_name, signature)?;
     if def.arch == "updi" {
         Some(&def.registers)
@@ -218,9 +218,9 @@ impl FuseCalcModal {
         ui: &mut egui::Ui,
         reg: &FuseRegisterDef,
         storage_key: u8,
+        is_classic: bool,
         values: &mut HashMap<u8, u8>,
         hex_inputs: &mut HashMap<u8, String>,
-        
     ) {
         let byte = values.entry(storage_key).or_insert(reg.default);
         let mut byte_changed = false;
@@ -247,16 +247,31 @@ impl FuseCalcModal {
                             format!("{} ({})", bf.caption, bf.name)
                         };
 
-                                                if bf.options.is_empty() && bf.mask.count_ones() == 1 {
-                            // AVR convention: 0 = Programmed (checked), 1 = Unprogrammed
-                            let mut programmed = current_val == 0;
+                        if bf.options.is_empty() && bf.mask.count_ones() == 1 {
+                            // Classic AVR: 0 = Programmed (checked), 1 = Unprogrammed
+                            // Modern UPDI AVR (AVR-Dx, tinyAVR 0/1/2, megaAVR 0): 1 = Enabled (checked), 0 = Disabled
+                            let mut enabled = if is_classic {
+                                current_val == 0
+                            } else {
+                                current_val != 0
+                            };
+
                             ui.allocate_ui_with_layout(
                                 egui::vec2(320.0, 20.0),
                                 egui::Layout::left_to_right(egui::Align::Center),
-
                                 |ui| {
-                                    if ui.add(egui::Checkbox::new(&mut programmed, &label)).changed() {
-                                        let new_bit = if programmed { 0 } else { 1 };
+                                    if ui.add(egui::Checkbox::new(&mut enabled, &label)).changed() {
+                                        let new_bit = if is_classic {
+                                            if enabled {
+                                                0
+                                            } else {
+                                                1
+                                            }
+                                        } else if enabled {
+                                            1
+                                        } else {
+                                            0
+                                        };
                                         *byte = write_bitfield(*byte, bf.mask, new_bit);
                                         byte_changed = true;
                                     }
@@ -270,7 +285,6 @@ impl FuseCalcModal {
                             ui.allocate_ui_with_layout(
                                 egui::vec2(320.0, 20.0),
                                 egui::Layout::left_to_right(egui::Align::Center),
-
                                 |ui| {
                                     ui.add(egui::Label::new(&label).wrap());
                                 },
@@ -283,23 +297,30 @@ impl FuseCalcModal {
                                 .map(|o| o.caption.as_str())
                                 .unwrap_or("Unknown / Custom value");
 
-                            egui::ComboBox::from_id_salt((storage_key, &bf.name))
-                                .selected_text(selected_caption)
-                                .width(390.0)
-                                .show_ui(ui, |ui| {
-                                    for opt in &bf.options {
-                                        if ui
-                                            .selectable_label(
-                                                opt.value == current_val,
-                                                &opt.caption,
-                                            )
-                                            .clicked()
-                                        {
-                                            *byte = write_bitfield(*byte, bf.mask, opt.value);
-                                            byte_changed = true;
+                            let right_pad = 28.0; // Space between dropdown and scrollbar/window edge
+                            let max_w = (ui.available_width() - right_pad).max(120.0);
+
+                            ui.scope(|ui| {
+                                ui.set_max_width(max_w);
+                                egui::ComboBox::from_id_salt((storage_key, &bf.name))
+                                    .selected_text(selected_caption)
+                                    .width(max_w)
+                                    .truncate() // or .wrap_mode(egui::TextWrapMode::Truncate)
+                                    .show_ui(ui, |ui| {
+                                        for opt in &bf.options {
+                                            if ui
+                                                .selectable_label(
+                                                    opt.value == current_val,
+                                                    &opt.caption,
+                                                )
+                                                .clicked()
+                                            {
+                                                *byte = write_bitfield(*byte, bf.mask, opt.value);
+                                                byte_changed = true;
+                                            }
                                         }
-                                    }
-                                });
+                                    });
+                            });
                         }
 
                         ui.end_row();
@@ -322,7 +343,7 @@ impl FuseCalcModal {
         let mut keep_open = self.open;
         let mut close_requested = false;
 
-                    egui::Window::new(format!("Fuse Calculator — {}", self.mcu_name))
+        egui::Window::new(format!("Fuse Calculator — {}", self.mcu_name))
             .id(egui::Id::new("fuse_calc_modal_v2"))
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .open(&mut keep_open)
@@ -334,7 +355,7 @@ impl FuseCalcModal {
 
                 if let Some(def) = Self::find_mcu(&self.mcu_name, &self.mcu_signature) {
                     let has_classic_lock = def.arch == "classic" && !def.lockbits.is_empty();
-
+                    let is_classic = def.arch == "classic";
                     // Top bar: 4-column grid of quick hex inputs + Load Defaults on right
                     ui.horizontal(|ui| {
                         let mut top_items: Vec<(String, u8, u8)> = def
@@ -405,6 +426,7 @@ impl FuseCalcModal {
                                         ui,
                                         reg,
                                         reg.offset,
+                                        is_classic,
                                         &mut self.values,
                                         &mut self.hex_inputs,
                                     );
@@ -415,6 +437,7 @@ impl FuseCalcModal {
                                         ui,
                                         &def.lockbits[0],
                                         LOCKBIT_KEY,
+                                        is_classic,
                                         &mut self.values,
                                         &mut self.hex_inputs,
                                     );

@@ -163,7 +163,7 @@ impl App {
                 OPS[self.eeprom_op_idx].1, file, FILE_FORMATS[self.eeprom_fmt_idx].ext
             ));
         }
-                if self.opt_set_fuses {
+        if self.opt_set_fuses {
             let sig = self.selected_mcu_signature();
             let mcu_name = self
                 .visible_mcus()
@@ -207,7 +207,7 @@ impl App {
             }
         }
 
-               if self.opt_set_lock {
+        if self.opt_set_lock {
             let sig = self.selected_mcu_signature();
             let mcu_name = self
                 .visible_mcus()
@@ -225,7 +225,6 @@ impl App {
                 }
             }
         }
-
 
         self.cmd_line = parts.join(" ");
     }
@@ -298,7 +297,7 @@ impl App {
         FuseLockType::Lock,
     ];
 
-        /// Helper: map ATDF register name (`WDTCFG` or `FUSEBYTE0`) to avrdude memory name (`wdtcfg` or `fuse0`).
+    /// Helper: map ATDF register name (`WDTCFG` or `FUSEBYTE0`) to avrdude memory name (`wdtcfg` or `fuse0`).
     fn avrdude_mem_name(reg_name: &str) -> String {
         if let Some(idx) = reg_name.strip_prefix("FUSEBYTE") {
             format!("fuse{}", idx)
@@ -372,9 +371,14 @@ impl App {
                 let mem = Self::avrdude_mem_name(&reg.name);
                 args.push_str(&format!(" -U {}:w:0x{:02X}:m", mem, val));
             }
-        } else {
-            // Build one -U per type with the edited hex value.
-            for (i, t) in Self::FUSE_TYPES.iter().enumerate() {
+                        } else {
+            // Check how many classic fuse bytes this MCU actually has (1 for ATtiny4/20, 2 for ATtiny85/ATmega8, 3 for ATmega328)
+             let fuse_count = crate::fuse_calc::FuseCalcModal::find_mcu(mcu_name, &sig)
+    .map(|def| def.registers.len().max(1))
+    .unwrap_or(Self::FUSE_TYPES.len());
+
+                        // Build one -U per supported type with the edited hex value.
+            for (i, t) in Self::FUSE_TYPES.iter().enumerate().take(fuse_count) {
                 let v = self.fuse_hex[i].trim().to_uppercase();
                 // Strip a leading 0x/0X prefix case-insensitively before parsing.
                 let digits = if v.len() >= 2 && v[..2].eq_ignore_ascii_case("0x") {
@@ -387,18 +391,18 @@ impl App {
                         .push_str(&format!("\nInvalid hex value for {}.\n", t.description()));
                     return;
                 };
-                // Normalize to two uppercase digits so write_arg always emits e.g. 0xE1.
-                args.push_str(&format!(" -U {}", t.write_arg(&format!("{:02X}", val))));
+
+                if i == 0 && fuse_count == 1 {
+                    args.push_str(&format!(" -U fuse:w:0x{:02X}:m", val));
+                } else {
+                    // Normalize to two uppercase digits so write_arg always emits e.g. 0xE1.
+                    args.push_str(&format!(" -U {}", t.write_arg(&format!("{:02X}", val))));
+                }
             }
         }
 
-        self.loading = true;
-        if !self.avrdude.launch(TaskKind::FuseWrite, &args) {
-            self.loading = false;
-            self.log.push_str("\nFailed to start avrdude.\n");
-        }
+        self.launch_task(TaskKind::FuseWrite, &args);
     }
-
 
     /// Launch a non-blocking avrdude task of the given kind. Shared by the
     /// Detect button and the fuse window's Read button so both stream output
