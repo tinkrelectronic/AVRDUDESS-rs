@@ -12,7 +12,13 @@ The main goal is to be as faithful as possible to AVRDUDESS original but also ke
 
 Though, I have one upgrade in the Bit Selector =)
 
+If you find this useful, please consider donating to the original author.
+
 Provided as is without warranty use at your own risk. 
+
+## Versioning
+It will not reach 1.0 until most everything is implemented, so next version will be .100 etc
+This is a new project, I am just one person I tested most everything I could think of bu things may have been missed.
 
 ![AVRDUDESS pic](screenshot.png "")
 ![AVRDUDESS pic2](screenshot2.png "")
@@ -31,13 +37,15 @@ Translations
 
 more UI refinments
 
+fix any missed bugs
+
 
 ## Updating AVRDUDE
 
 The latest AVRDUDE can be downloaded from [https://github.com/avrdudes/avrdude/releases](https://github.com/avrdudes/avrdude/releases). In AVRDUDESS click on the options button and fill in the `avrdude` and `avrdude.conf` boxes with the locations of the new files by clicking on the `...` browse buttons.
 
 ## Building
-
+Install rustup and set up rust for your environment 
 
 cargo build --release (linux,windows,mac)
 
