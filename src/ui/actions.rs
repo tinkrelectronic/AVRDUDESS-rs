@@ -173,19 +173,14 @@ impl App {
 
             if let Some(named_regs) = crate::fuse_calc::mcu_named_registers(mcu_name, &sig) {
                 for reg in named_regs {
-                    if let Some(hex_str) = self.named_fuses.get(&reg.name) {
+                    if let Some(hex_str) = self.named_fuses.get(&reg.avrdude_name) {
                         let raw = hex_str
                             .trim()
                             .trim_start_matches("0x")
                             .trim_start_matches("0X");
                         if !raw.is_empty() {
-                            // AVRDUDE names XMEGA fuses `fuse0`..`fuse5` and UPDI fuses lowercase (`wdtcfg`, `syscfg0`, etc.)
-                            let avrdude_mem = if let Some(idx) = reg.name.strip_prefix("FUSEBYTE") {
-                                format!("fuse{}", idx)
-                            } else {
-                                reg.name.to_ascii_lowercase()
-                            };
-                            parts.push(format!("-U {}:w:0x{}:m", avrdude_mem, raw));
+                            // avrdude memory name comes straight from the fuse DB (e.g. `wdtcfg`, `fuse0`).
+                            parts.push(format!("-U {}:w:0x{}:m", reg.avrdude_name, raw));
                         }
                     }
                 }
@@ -215,13 +210,13 @@ impl App {
                 .map(|m| m.part.desc.as_str())
                 .unwrap_or_default();
 
-            if crate::fuse_calc::mcu_named_registers(mcu_name, &sig).is_none() {
+            if let Some(lock_reg) = crate::fuse_calc::mcu_lockbit(mcu_name, &sig) {
                 let raw = self.fuse_hex[3]
                     .trim()
                     .trim_start_matches("0x")
                     .trim_start_matches("0X");
                 if !raw.is_empty() {
-                    parts.push(format!("-U lock:w:0x{}:m", raw));
+                    parts.push(format!("-U {}:w:0x{}:m", lock_reg.avrdude_name, raw));
                 }
             }
         }
@@ -297,15 +292,6 @@ impl App {
         FuseLockType::Lock,
     ];
 
-    /// Helper: map ATDF register name (`WDTCFG` or `FUSEBYTE0`) to avrdude memory name (`wdtcfg` or `fuse0`).
-    fn avrdude_mem_name(reg_name: &str) -> String {
-        if let Some(idx) = reg_name.strip_prefix("FUSEBYTE") {
-            format!("fuse{}", idx)
-        } else {
-            reg_name.to_ascii_lowercase()
-        }
-    }
-
     /// Read the fuse/lock values from the device (non-blocking; results are
     /// applied in `handle_task_finished` when the process completes).
     pub(super) fn read_fuses(&mut self) {
@@ -324,8 +310,11 @@ impl App {
 
         if let Some(named_regs) = crate::fuse_calc::mcu_named_registers(mcu_name, &sig) {
             for reg in named_regs {
-                let mem = Self::avrdude_mem_name(&reg.name);
-                args.push_str(&format!(" -U {}:r:-:h", mem));
+                args.push_str(&format!(" -U {}:r:-:h", reg.avrdude_name));
+            }
+            // UPDI lock bits (key8/key32): read them alongside the fuses.
+            if let Some(lock_reg) = crate::fuse_calc::mcu_lockbit(mcu_name, &sig) {
+                args.push_str(&format!(" -U {}:r:-:h", lock_reg.avrdude_name));
             }
         } else {
             for t in Self::FUSE_TYPES {
@@ -355,7 +344,7 @@ impl App {
             for reg in named_regs {
                 let raw = self
                     .named_fuses
-                    .get(&reg.name)
+                    .get(&reg.avrdude_name)
                     .map(|s| s.trim())
                     .unwrap_or_default();
                 let digits = if raw.len() >= 2 && raw[..2].eq_ignore_ascii_case("0x") {
@@ -363,15 +352,41 @@ impl App {
                 } else {
                     raw
                 };
-                let Ok(val) = u8::from_str_radix(digits, 16) else {
+                let Ok(val) = u32::from_str_radix(digits, 16) else {
                     self.log
                         .push_str(&format!("\nInvalid hex value for {}.\n", reg.name));
                     return;
                 };
-                let mem = Self::avrdude_mem_name(&reg.name);
-                args.push_str(&format!(" -U {}:w:0x{:02X}:m", mem, val));
+                args.push_str(&format!(
+                    " -U {}:w:0x{:0width$X}:m",
+                    reg.avrdude_name,
+                    val,
+                    width = crate::fuse_calc::reg_hex_digits(reg.size)
+                ));
             }
-                        } else {
+            // UPDI lock bits (key8/key32): write the LB row value.
+            if let Some(lock_reg) = crate::fuse_calc::mcu_lockbit(mcu_name, &sig) {
+                let raw = self.fuse_hex[3].trim();
+                let digits = if raw.len() >= 2 && raw[..2].eq_ignore_ascii_case("0x") {
+                    &raw[2..]
+                } else {
+                    raw
+                };
+                if !digits.is_empty() {
+                    let Ok(val) = u32::from_str_radix(digits, 16) else {
+                        self.log
+                            .push_str("\nInvalid hex value for lock bits.\n");
+                        return;
+                    };
+                    args.push_str(&format!(
+                        " -U {}:w:0x{:0width$X}:m",
+                        lock_reg.avrdude_name,
+                        val,
+                        width = crate::fuse_calc::reg_hex_digits(lock_reg.size)
+                    ));
+                }
+            }
+        } else {
             // Check how many classic fuse bytes this MCU actually has (1 for ATtiny4/20, 2 for ATtiny85/ATmega8, 3 for ATmega328)
              let fuse_count = crate::fuse_calc::FuseCalcModal::find_mcu(mcu_name, &sig)
     .map(|def| def.registers.len().max(1))
@@ -625,6 +640,87 @@ impl App {
                 }
             }
             TaskKind::FuseRead => {
+                let sig = self.selected_mcu_signature();
+                let mcu_name = self
+                    .visible_mcus()
+                    .get(self.mcu_idx.unwrap_or(0))
+                    .map(|m| m.part.desc.as_str())
+                    .unwrap_or_default();
+
+                // Named-fuse parts (ATxmega/TPI/UPDI): read_fuses issued one -U
+                // per register plus the lock bit, so map the values back by
+                // avrdude_name instead of positionally indexing FUSE_TYPES.
+                if let Some(def) = crate::fuse_calc::FuseCalcModal::find_mcu(&mcu_name, &sig) {
+                    if !crate::fuse_calc::uses_lhe_fuses(def) {
+                        // Expected read order: registers (sorted by offset), then lock.
+                        let mut expected: Vec<(&str, bool)> = def
+                            .registers
+                            .iter()
+                            .map(|r| (r.avrdude_name.as_str(), false))
+                            .collect();
+                        if let Some(lock_reg) = crate::fuse_calc::mcu_lockbit(&mcu_name, &sig) {
+                            expected.push((lock_reg.avrdude_name.as_str(), true));
+                        }
+
+                        let log = out.clean_log();
+                        if log.contains("error") || log.contains("fail") {
+                            self.log.push_str("\nFailed to read fuse/lock values.\n");
+                            return;
+                        }
+
+                        // avrdude prints one hex value per line on stdout, in the
+                        // order of the -U options, skipping memory types the part
+                        // doesn't define.
+                        let values: Vec<String> = out
+                            .stdout
+                            .lines()
+                            .map(|l| l.trim().to_string())
+                            .filter(|l| {
+                                let h = l.strip_prefix("0x").unwrap_or(l);
+                                !h.is_empty() && h.chars().all(|c| c.is_ascii_hexdigit())
+                            })
+                            .collect();
+
+                        // Drop names avrdude warned it skipped so the remaining
+                        // values stay aligned with their registers.
+                        let stderr = out.stderr.to_lowercase();
+                        let expected: Vec<(&str, bool)> = expected
+                            .into_iter()
+                            .filter(|(name, _)| {
+                                !stderr.contains(&format!("skipping -u {}", name))
+                            })
+                            .collect();
+
+                        let mut read_any = false;
+                        for ((name, is_lock), v) in expected.into_iter().zip(values) {
+                            // avrdude prints e.g. "0x2f"; normalize to "0x" +
+                            // uppercase digits (original: Form1.Avrdude_OnReadFuseLock).
+                            let hex = v
+                                .trim()
+                                .strip_prefix("0x")
+                                .unwrap_or(v.trim())
+                                .to_uppercase();
+                            if u32::from_str_radix(&hex, 16).is_err() {
+                                continue;
+                            }
+                            read_any = true;
+                            let formatted = format!("0x{}", hex);
+                            if is_lock {
+                                self.fuse_hex[3] = formatted;
+                            } else {
+                                self.named_fuses.insert(name.to_string(), formatted);
+                            }
+                        }
+
+                        if !read_any {
+                            self.log.push_str("\nFailed to read fuse/lock values.\n");
+                            return;
+                        }
+                        self.log.push_str("\nRead fuse/lock values.\n");
+                        return;
+                    }
+                }
+
                 let values = crate::avrdude::Avrdude::parse_fuse_values(out, &Self::FUSE_TYPES);
                 if values.is_empty() {
                     self.log.push_str("\nFailed to read fuse/lock values.\n");

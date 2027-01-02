@@ -688,17 +688,21 @@ impl App {
                             if let Some(named_regs) =
                                 crate::fuse_calc::mcu_named_registers(&mcu_name, &sig)
                             {
-                                // Seed factory defaults whenever the user selects a new UPDI/XMEGA MCU
+                                // Seed factory defaults whenever the user selects a new named-fuse MCU
                                 if self.named_fuses_mcu != mcu_name {
                                     self.named_fuses.clear();
                                     let use_prefix = self.fuse_hex[0].trim().starts_with("0x");
                                     for reg in named_regs {
                                         let formatted = if use_prefix {
-                                            format!("0x{:02X}", reg.default)
+                                            crate::fuse_calc::format_reg_hex(reg.size, reg.default)
                                         } else {
-                                            format!("{:02X}", reg.default)
+                                            format!(
+                                                "{:0width$X}",
+                                                reg.default,
+                                                width = crate::fuse_calc::reg_hex_digits(reg.size)
+                                            )
                                         };
-                                        self.named_fuses.insert(reg.name.clone(), formatted);
+                                        self.named_fuses.insert(reg.avrdude_name.clone(), formatted);
                                     }
                                     self.named_fuses_mcu = mcu_name.clone();
                                 }
@@ -726,18 +730,21 @@ impl App {
                                         for (idx, reg) in named_regs.iter().enumerate() {
                                             ui.horizontal(|ui| {
                                                 ui.add_sized(
-                                                    [64.0, 18.0],
+                                                    [52.0, 18.0],
                                                     egui::Label::new(
                                                         egui::RichText::new(&reg.name).small(),
                                                     ),
                                                 );
                                                 let mut hex_text = self
                                                     .named_fuses
-                                                    .get(&reg.name)
+                                                    .get(&reg.avrdude_name)
                                                     .cloned()
                                                     .unwrap_or_else(|| {
-                                                        format!("0x{:02X}", reg.default)
+                                                        crate::fuse_calc::format_reg_hex(
+                                                            reg.size, reg.default,
+                                                        )
                                                     });
+                                                
                                                 if ui
                                                     .add(
                                                         egui::TextEdit::singleline(&mut hex_text)
@@ -746,7 +753,7 @@ impl App {
                                                     .changed()
                                                 {
                                                     self.named_fuses
-                                                        .insert(reg.name.clone(), hex_text);
+                                                        .insert(reg.avrdude_name.clone(), hex_text);
                                                     self.update_cmd_line();
                                                 }
                                             });
@@ -834,25 +841,26 @@ impl App {
                                 });
                             }
 
-                            let is_classic =
-                                crate::fuse_calc::mcu_named_registers(&mcu_name, &sig).is_none();
-                            if !is_classic {
+                            // Lock bits exist for every mode except "none" (classic
+                            // bitfields plus UPDI key8/key32 alike).
+                            let has_lockbit = crate::fuse_calc::mcu_lockbit(&mcu_name, &sig).is_some();
+                            if !has_lockbit {
                                 self.opt_set_lock = false;
                             }
 
-                            // LB row: input + Read/Write buttons side-by-side (classic AVRs only).
+                            // LB row: input + Read/Write buttons side-by-side (MCUs with lock bits only).
                             ui.horizontal(|ui| {
                                 ui.add_sized([20.0, 18.0], egui::Label::new("LB"));
-                                let mut hex_text = if is_classic {
+                                let mut hex_text = if has_lockbit {
                                     self.fuse_hex[3].clone()
                                 } else {
                                     String::new()
                                 };
                                 if tip(
                                     ui.add_enabled(
-                                        is_classic,
+                                        has_lockbit,
                                         egui::TextEdit::singleline(&mut hex_text)
-                                            .desired_width(55.0),
+                                            .desired_width(75.0),
                                     ),
                                     tips_on,
                                     Self::FUSE_TYPES[3].description(),
@@ -863,14 +871,14 @@ impl App {
                                 }
 
                                 let read_btn = ui.add_enabled(
-                                    !task_active && is_classic,
+                                    !task_active && has_lockbit,
                                     egui::Button::new("Read"),
                                 );
                                 if tip(read_btn, tips_on, "Read lock bits now").clicked() {
                                     self.read_fuses();
                                 }
                                 let write_btn = ui.add_enabled(
-                                    !task_active && is_classic,
+                                    !task_active && has_lockbit,
                                     egui::Button::new("Write"),
                                 );
                                 if tip(write_btn, tips_on, "Write lock bits now").clicked() {
@@ -882,7 +890,7 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.add_space(24.0);
                                 ui.add_enabled(
-                                    is_classic,
+                                    has_lockbit,
                                     egui::Checkbox::new(&mut self.opt_set_lock, "Set lock"),
                                 );
                             });
@@ -901,14 +909,24 @@ impl App {
                                         crate::fuse_calc::mcu_named_registers(&mcu_name, &sig)
                                     {
                                         for reg in named_regs {
-                                            if let Some(hex_str) = self.named_fuses.get(&reg.name) {
+                                            if let Some(hex_str) = self.named_fuses.get(&reg.avrdude_name) {
                                                 let clean = hex_str
                                                     .trim()
                                                     .trim_start_matches("0x")
                                                     .trim_start_matches("0X");
-                                                if let Ok(val) = u8::from_str_radix(clean, 16) {
+                                                if let Ok(val) = u32::from_str_radix(clean, 16) {
                                                     current.insert(reg.offset, val);
                                                 }
+                                            }
+                                        }
+                                        // UPDI lock bits (key8/key32): seed from the LB row.
+                                        if crate::fuse_calc::mcu_lockbit(&mcu_name, &sig).is_some() {
+                                            let clean = self.fuse_hex[3]
+                                                .trim()
+                                                .trim_start_matches("0x")
+                                                .trim_start_matches("0X");
+                                            if let Ok(val) = u32::from_str_radix(clean, 16) {
+                                                current.insert(crate::fuse_calc::LOCKBIT_KEY, val);
                                             }
                                         }
                                     } else {
@@ -919,7 +937,7 @@ impl App {
                                                     .trim()
                                                     .trim_start_matches("0x")
                                                     .trim_start_matches("0X");
-                                                if let Ok(val) = u8::from_str_radix(clean, 16) {
+                                                if let Ok(val) = u32::from_str_radix(clean, 16) {
                                                     current.insert(key, val);
                                                 }
                                             }

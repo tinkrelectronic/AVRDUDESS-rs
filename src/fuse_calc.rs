@@ -14,6 +14,8 @@ pub struct McuFuseDef {
     pub name: String,
     pub arch: String,
     #[serde(default)]
+    pub lockbit_mode: String,
+    #[serde(default)]
     pub signature: Option<String>,
     #[serde(default)]
     pub registers: Vec<FuseRegisterDef>,
@@ -24,8 +26,11 @@ pub struct McuFuseDef {
 #[derive(Debug, Clone, Deserialize)]
 pub struct FuseRegisterDef {
     pub name: String,
+    pub avrdude_name: String,
     pub offset: u8,
-    pub default: u8,
+    #[serde(default = "default_reg_size")]
+    pub size: u8,
+    pub default: u32,
     #[serde(default)]
     pub bitfields: Vec<FuseBitfieldDef>,
 }
@@ -35,8 +40,7 @@ pub struct FuseBitfieldDef {
     pub name: String,
     #[serde(default)]
     pub caption: String,
-    #[serde(deserialize_with = "deserialize_u8_trunc")]
-    pub mask: u8,
+    pub mask: u32,
     #[serde(default)]
     pub options: Vec<FuseOptionDef>,
 }
@@ -44,16 +48,63 @@ pub struct FuseBitfieldDef {
 #[derive(Debug, Clone, Deserialize)]
 pub struct FuseOptionDef {
     pub caption: String,
-    #[serde(deserialize_with = "deserialize_u8_trunc")]
-    pub value: u8,
+    pub value: u32,
+}
+
+fn default_reg_size() -> u8 {
+    1
+}
+
+/// First lockbit register of an MCU, or `None` when the part has no lock bits
+/// (`lockbit_mode == "none"` or an empty `lockbits` list). The bitfields and
+/// options come straight from the JSON: every `key8`/`key32` entry already
+/// defines its `NOLOCK` / `RWLOCK` choices, so nothing is hardcoded here.
+pub fn mcu_lockbit(mcu_name: &str, signature: &str) -> Option<&'static FuseRegisterDef> {
+    let def = FuseCalcModal::find_mcu(mcu_name, signature)?;
+    if def.lockbit_mode == "none" || def.lockbits.is_empty() {
+        None
+    } else {
+        def.lockbits.first()
+    }
+}
+
+/// Number of hex digits matching a register's byte size (1 -> 2, 2 -> 4, 4 -> 8).
+pub fn reg_hex_digits(size: u8) -> usize {
+    match size {
+        4 => 8,
+        2 => 4,
+        _ => 2,
+    }
+}
+
+/// Format a register value as `0x` + uppercase hex padded to its byte size.
+pub fn format_reg_hex(size: u8, val: u32) -> String {
+    match size {
+        4 => format!("0x{:08X}", val),
+        2 => format!("0x{:04X}", val),
+        _ => format!("0x{:02X}", val),
+    }
+}
+
+/// True when the part uses the classic L / H / E fuse layout: every register
+/// is one of `lfuse` / `hfuse` / `efuse`. Parts with any other register names
+/// (ATxmega `fuse0..5`, TPI `fuse`, UPDI `fuse0..8`) return false and go
+/// through the dynamic named-register UI instead. The arch string alone is not
+/// enough: ATxmega parts are tagged `classic` for inverted checkbox polarity
+/// but still use named fuses.
+pub fn uses_lhe_fuses(def: &McuFuseDef) -> bool {
+    !def.registers.is_empty()
+        && def.registers.iter().all(|r| {
+            matches!(r.avrdude_name.as_str(), "lfuse" | "hfuse" | "efuse")
+        })
 }
 
 pub fn mcu_named_registers(mcu_name: &str, signature: &str) -> Option<&'static [FuseRegisterDef]> {
     let def = FuseCalcModal::find_mcu(mcu_name, signature)?;
-    if def.arch == "updi" {
-        Some(&def.registers)
-    } else {
+    if uses_lhe_fuses(def) {
         None
+    } else {
+        Some(&def.registers)
     }
 }
 
@@ -78,7 +129,7 @@ pub fn fuse_database() -> &'static HashMap<String, McuFuseDef> {
 }
 
 #[inline]
-pub fn read_bitfield(byte: u8, mask: u8) -> u8 {
+pub fn read_bitfield(byte: u32, mask: u32) -> u32 {
     if mask == 0 {
         return 0;
     }
@@ -86,7 +137,7 @@ pub fn read_bitfield(byte: u8, mask: u8) -> u8 {
 }
 
 #[inline]
-pub fn write_bitfield(byte: u8, mask: u8, unshifted_val: u8) -> u8 {
+pub fn write_bitfield(byte: u32, mask: u32, unshifted_val: u32) -> u32 {
     if mask == 0 {
         return byte;
     }
@@ -98,7 +149,7 @@ pub struct FuseCalcModal {
     pub open: bool,
     pub mcu_name: String,
     pub mcu_signature: String,
-    pub values: HashMap<u8, u8>,
+    pub values: HashMap<u8, u32>,
     pub hex_inputs: HashMap<u8, String>,
 }
 
@@ -113,13 +164,7 @@ impl Default for FuseCalcModal {
         }
     }
 }
-fn deserialize_u8_trunc<'de, D>(deserializer: D) -> Result<u8, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let v = u32::deserialize(deserializer)?;
-    Ok((v & 0xFF) as u8)
-}
+
 impl FuseCalcModal {
     pub(crate) fn find_mcu(name: &str, signature: &str) -> Option<&'static McuFuseDef> {
         let db = fuse_database();
@@ -154,7 +199,7 @@ impl FuseCalcModal {
         &mut self,
         mcu_name: &str,
         signature: &str,
-        current_bytes: &HashMap<u8, u8>,
+        current_bytes: &HashMap<u8, u32>,
     ) {
         self.mcu_name = mcu_name.to_string();
         self.mcu_signature = signature.to_string();
@@ -168,16 +213,22 @@ impl FuseCalcModal {
                     .copied()
                     .unwrap_or(reg.default);
                 self.values.insert(reg.offset, val);
-                self.hex_inputs.insert(reg.offset, format!("{:02X}", val));
+                self.hex_inputs.insert(
+                    reg.offset,
+                    format!("{:0width$X}", val, width = reg_hex_digits(reg.size)),
+                );
             }
-            if def.arch == "classic" {
+            if def.lockbit_mode != "none" {
                 if let Some(lock_reg) = def.lockbits.first() {
                     let val = current_bytes
                         .get(&LOCKBIT_KEY)
                         .copied()
                         .unwrap_or(lock_reg.default);
                     self.values.insert(LOCKBIT_KEY, val);
-                    self.hex_inputs.insert(LOCKBIT_KEY, format!("{:02X}", val));
+                    self.hex_inputs.insert(
+                        LOCKBIT_KEY,
+                        format!("{:0width$X}", val, width = reg_hex_digits(lock_reg.size)),
+                    );
                 }
             }
         } else {
@@ -195,14 +246,18 @@ impl FuseCalcModal {
         if let Some(def) = Self::find_mcu(&self.mcu_name, &self.mcu_signature) {
             for reg in &def.registers {
                 self.values.insert(reg.offset, reg.default);
-                self.hex_inputs
-                    .insert(reg.offset, format!("{:02X}", reg.default));
+                self.hex_inputs.insert(
+                    reg.offset,
+                    format!("{:0width$X}", reg.default, width = reg_hex_digits(reg.size)),
+                );
             }
-            if def.arch == "classic" {
+            if def.lockbit_mode != "none" {
                 if let Some(lock_reg) = def.lockbits.first() {
                     self.values.insert(LOCKBIT_KEY, lock_reg.default);
-                    self.hex_inputs
-                        .insert(LOCKBIT_KEY, format!("{:02X}", lock_reg.default));
+                    self.hex_inputs.insert(
+                        LOCKBIT_KEY,
+                        format!("{:0width$X}", lock_reg.default, width = reg_hex_digits(lock_reg.size)),
+                    );
                 }
             }
         } else {
@@ -219,7 +274,7 @@ impl FuseCalcModal {
         reg: &FuseRegisterDef,
         storage_key: u8,
         is_classic: bool,
-        values: &mut HashMap<u8, u8>,
+        values: &mut HashMap<u8, u32>,
         hex_inputs: &mut HashMap<u8, String>,
     ) {
         let byte = values.entry(storage_key).or_insert(reg.default);
@@ -227,8 +282,10 @@ impl FuseCalcModal {
 
         egui::CollapsingHeader::new(
             egui::RichText::new(format!(
-                "{} (0x{:02X} | Default: 0x{:02X})",
-                reg.name, *byte, reg.default
+                "{} ({} | Default: {})",
+                reg.name,
+                format_reg_hex(reg.size, *byte),
+                format_reg_hex(reg.size, reg.default)
             ))
             .strong(),
         )
@@ -329,12 +386,15 @@ impl FuseCalcModal {
         });
 
         if byte_changed {
-            hex_inputs.insert(storage_key, format!("{:02X}", *byte));
+            hex_inputs.insert(
+                storage_key,
+                format!("{:0width$X}", *byte, width = reg_hex_digits(reg.size)),
+            );
         }
         ui.add_space(6.0);
     }
 
-    pub fn show(&mut self, ctx: &egui::Context) -> Option<HashMap<u8, u8>> {
+    pub fn show(&mut self, ctx: &egui::Context) -> Option<HashMap<u8, u32>> {
         if !self.open {
             return None;
         }
@@ -354,26 +414,31 @@ impl FuseCalcModal {
                 ui.set_max_width(700.0);
 
                 if let Some(def) = Self::find_mcu(&self.mcu_name, &self.mcu_signature) {
-                    let has_classic_lock = def.arch == "classic" && !def.lockbits.is_empty();
+                    let has_lock = def.lockbit_mode != "none" && !def.lockbits.is_empty();
                     let is_classic = def.arch == "classic";
                     // Top bar: 4-column grid of quick hex inputs + Load Defaults on right
                     ui.horizontal(|ui| {
-                        let mut top_items: Vec<(String, u8, u8)> = def
+                        let mut top_items: Vec<(String, u8, u32, u8)> = def
                             .registers
                             .iter()
-                            .map(|r| (r.name.clone(), r.offset, r.default))
+                            .map(|r| (r.name.clone(), r.offset, r.default, r.size))
                             .collect();
 
-                        if has_classic_lock {
+                        if has_lock {
                             let lock_reg = &def.lockbits[0];
-                            top_items.push(("LOCK".to_string(), LOCKBIT_KEY, lock_reg.default));
+                            top_items.push((
+                                "LOCK".to_string(),
+                                LOCKBIT_KEY,
+                                lock_reg.default,
+                                lock_reg.size,
+                            ));
                         }
 
                         egui::Grid::new("top_hex_grid")
                             .num_columns(4)
                             .spacing([14.0, 4.0])
                             .show(ui, |ui| {
-                                for (i, (label, key, default_val)) in
+                                for (i, (label, key, default_val, size)) in
                                     top_items.into_iter().enumerate()
                                 {
                                     ui.horizontal(|ui| {
@@ -381,23 +446,27 @@ impl FuseCalcModal {
                                         let text = self
                                             .hex_inputs
                                             .entry(key)
-                                            .or_insert_with(|| format!("{:02X}", *byte));
+                                            .or_insert_with(|| format!("{:0width$X}", *byte, width = reg_hex_digits(size)));
 
                                         ui.label(egui::RichText::new(&label).strong());
                                         ui.label("0x");
                                         let resp = ui.add(
                                             egui::TextEdit::singleline(text)
-                                                .desired_width(26.0)
-                                                .char_limit(2),
+                                                .desired_width(match size {
+                                                    4 => 70.0,
+                                                    2 => 45.0,
+                                                    _ => 26.0,
+                                                })
+                                                .char_limit(reg_hex_digits(size)),
                                         );
 
                                         if resp.changed() {
                                             let clean = text.trim().trim_start_matches("0x");
-                                            if let Ok(parsed) = u8::from_str_radix(clean, 16) {
+                                            if let Ok(parsed) = u32::from_str_radix(clean, 16) {
                                                 *byte = parsed;
                                             }
                                         } else if !resp.has_focus() {
-                                            *text = format!("{:02X}", *byte);
+                                            *text = format!("{:0width$X}", *byte, width = reg_hex_digits(size));
                                         }
                                     });
                                     if i % 4 == 3 {
@@ -432,7 +501,7 @@ impl FuseCalcModal {
                                     );
                                 }
 
-                                if has_classic_lock {
+                                if has_lock {
                                     Self::render_register_section(
                                         ui,
                                         &def.lockbits[0],
@@ -509,7 +578,7 @@ impl FuseCalcModal {
                                     );
                                     if resp.changed() {
                                         let clean = text.trim().trim_start_matches("0x");
-                                        if let Ok(parsed) = u8::from_str_radix(clean, 16) {
+                                        if let Ok(parsed) = u32::from_str_radix(clean, 16) {
                                             *byte = parsed;
                                         }
                                     } else if !resp.has_focus() {
@@ -570,6 +639,13 @@ mod tests {
                 assert_eq!(read_bitfield(write_bitfield(byte, mask, val), mask), val);
             }
         }
+    }
+
+    #[test]
+    fn bitfield_wide_mask_u32() {
+        // key32 lock keys use the full 32-bit mask.
+        assert_eq!(read_bitfield(0x5C6F0B5C, 0xFFFF_FFFF), 0x5C6F0B5C);
+        assert_eq!(write_bitfield(0x0000_0000, 0xFFFF_FFFF, 0xA5A5_A5A5), 0xA5A5_A5A5);
     }
 
     #[test]
@@ -658,5 +734,37 @@ mod tests {
         let def = FuseCalcModal::find_mcu("ATmega328P", "1e950f").unwrap();
         let low_default = def.registers.iter().find(|r| r.offset == 0).unwrap().default;
         assert_eq!(m.values[&0], low_default);
+    }
+
+    #[test]
+    fn lockbit_modes_expose_json_options() {
+        // key8: single full-byte field with NOLOCK / RWLOCK options from the JSON.
+        let reg = mcu_lockbit("ATmega1608", "").expect("key8 lockbit");
+        assert_eq!(reg.avrdude_name, "lock");
+        assert_eq!(reg.size, 1);
+        let bf = &reg.bitfields[0];
+        assert_eq!(bf.mask, 255);
+        assert!(bf.options.iter().any(|o| o.caption == "No locks"));
+        assert!(bf.options.iter().any(|o| o.caption == "Read and write lock"));
+
+        // key32: 32-bit lock key with NOLOCK / RWLOCK options from the JSON.
+        let reg = mcu_lockbit("AVR128DA28", "").expect("key32 lockbit");
+        assert_eq!(reg.avrdude_name, "lock");
+        assert_eq!(reg.size, 4);
+        let bf = &reg.bitfields[0];
+        assert_eq!(bf.mask, 0xFFFF_FFFF);
+        assert!(bf.options.iter().any(|o| o.caption == "No locks"));
+        assert!(bf.options.iter().any(|o| o.caption == "Read and write lock"));
+
+        // classic bitfields mode still resolves.
+        let reg = mcu_lockbit("AT90CAN128", "").expect("classic lockbit");
+        assert_eq!(reg.avrdude_name, "lock");
+    }
+
+    #[test]
+    fn format_reg_hex_pads_by_size() {
+        assert_eq!(format_reg_hex(1, 0x66), "0x66");
+        assert_eq!(format_reg_hex(2, 0x0003), "0x0003");
+        assert_eq!(format_reg_hex(4, 0x5C6F0B5C), "0x5C6F0B5C");
     }
 }

@@ -660,21 +660,36 @@ impl eframe::App for App {
                     &self.fuse_calc.mcu_name,
                     &self.fuse_calc.mcu_signature,
                 ) {
-                    // 1. UPDI chips: update `self.named_fuses` by register name
+                    // 1. Named-fuse parts (ATxmega/TPI/UPDI): update `self.named_fuses`
+                    //    keyed by the avrdude memory name (fuse0, fuse1, ...)
                     for reg in named_regs {
                         if let Some(&val) = updated.get(&reg.offset) {
                             let use_prefix = self
                                 .named_fuses
-                                .get(&reg.name)
+                                .get(&reg.avrdude_name)
                                 .map(|s| s.trim().starts_with("0x") || s.trim().starts_with("0X"))
                                 .unwrap_or(false);
 
                             let formatted = if use_prefix {
-                                format!("0x{:02X}", val)
+                                crate::fuse_calc::format_reg_hex(reg.size, val)
                             } else {
-                                format!("{:02X}", val)
+                                format!(
+                                    "{:0width$X}",
+                                    val,
+                                    width = crate::fuse_calc::reg_hex_digits(reg.size)
+                                )
                             };
-                            self.named_fuses.insert(reg.name.clone(), formatted);
+                            self.named_fuses.insert(reg.avrdude_name.clone(), formatted);
+                        }
+                    }
+
+                    // Lock bits (key8/key32 and classic bitfields): store under fuse_hex[3].
+                    if let Some(lock_reg) = crate::fuse_calc::mcu_lockbit(
+                        &self.fuse_calc.mcu_name,
+                        &self.fuse_calc.mcu_signature,
+                    ) {
+                        if let Some(&val) = updated.get(&crate::fuse_calc::LOCKBIT_KEY) {
+                            self.fuse_hex[3] = crate::fuse_calc::format_reg_hex(lock_reg.size, val);
                         }
                     }
                 } else {
